@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+from astral import Observer, SunDirection
+from astral.sun import time_at_elevation
 
 from .config import (
     PROCESSING_VERSION,
@@ -378,7 +382,8 @@ def _profile_from_layers(
         if gap is True:
             gap_layer_count += 1
             continue
-        dbzh = _number(row, "DBZH", "dbz")
+        # dbz is biological reflectivity, not the all-scatterer rain diagnostic.
+        dbzh = _number(row, "dbz_all", "DBZH")
         if dbzh is not None and height <= 2000.0:
             rain_bins += 1
             if dbzh > VPTS_RAIN_DBZH_THRESHOLD:
@@ -417,8 +422,7 @@ def _profile_from_layers(
     first = rows[0]
     latitude = _number(first, "radar_latitude", "latitude")
     longitude = _number(first, "radar_longitude", "longitude")
-    sunrise = _timestamp_value(first.get("sunrise"))
-    sunset = _timestamp_value(first.get("sunset"))
+    sunrise, sunset = _solar_times(first, timestamp, latitude, longitude)
     is_day = _day_state(first, timestamp, sunrise, sunset, longitude)
     return {
         "radar": radar,
@@ -458,9 +462,9 @@ def _profile_from_summary(
     timestamp: datetime,
     row: dict[str, Any],
 ) -> dict[str, Any]:
-    sunrise = _timestamp_value(row.get("sunrise"))
-    sunset = _timestamp_value(row.get("sunset"))
+    latitude = _number(row, "latitude", "radar_latitude")
     longitude = _number(row, "longitude", "radar_longitude")
+    sunrise, sunset = _solar_times(row, timestamp, latitude, longitude)
     is_day = _day_state(row, timestamp, sunrise, sunset, longitude)
     return {
         "radar": radar,
@@ -472,7 +476,7 @@ def _profile_from_summary(
         "is_day": is_day,
         "sunrise_utc": _format_datetime(sunrise) if sunrise else None,
         "sunset_utc": _format_datetime(sunset) if sunset else None,
-        "latitude": _number(row, "latitude", "radar_latitude"),
+        "latitude": latitude,
         "longitude": longitude,
         "vid_birds_per_km2": _number(row, "vid", "vid_birds_per_km2"),
         "mtr_birds_km_h": _number(
@@ -758,7 +762,8 @@ def _provenance(
         "gap_filled_layers": "excluded",
         "rain_qc": (
             f"reject profile when at least {VPTS_RAIN_LAYER_FRACTION:.0%} of finite "
-            f"DBZH layers at or below 2000 m exceed {VPTS_RAIN_DBZH_THRESHOLD:g} dBZ"
+            f"all-scatterer reflectivity layers (dbz_all or DBZH) at or below 2000 m "
+            f"exceed {VPTS_RAIN_DBZH_THRESHOLD:g} dBZ"
         ),
         "mtr_formula": MTR_FORMULA,
         "nightly_migration_traffic_formula": MT_FORMULA,
@@ -792,6 +797,64 @@ def _expected_night_window(
         None,
         _format_datetime(sunset) if sunset else None,
         _format_datetime(sunrise) if sunrise else None,
+    )
+
+
+def _solar_times(
+    row: dict[str, Any],
+    timestamp: datetime,
+    latitude: float | None,
+    longitude: float | None,
+) -> tuple[datetime | None, datetime | None]:
+    """Retain legacy metadata and supply it for standard VPTS CSV profiles."""
+    sunrise = _timestamp_value(row.get("sunrise"))
+    sunset = _timestamp_value(row.get("sunset"))
+    # dbz_all distinguishes the standard VPTS schema from legacy summary rows,
+    # which may deliberately provide only MTR and a timestamp.
+    if "dbz_all" not in row or (sunrise is not None and sunset is not None):
+        return sunrise, sunset
+    if (
+        latitude is None
+        or longitude is None
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        raise ValueError(
+            "standard VPTS rows without sunrise/sunset require valid "
+            "radar_latitude and radar_longitude "
+            f"(radar={row.get('radar')!r}, time={_format_datetime(timestamp)})"
+        )
+    try:
+        calculated_sunrise, calculated_sunset = _calculated_solar_times(
+            timestamp.date(), latitude, longitude
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "cannot calculate standard VPTS sunrise/sunset "
+            f"(radar={row.get('radar')!r}, time={_format_datetime(timestamp)}): {exc}"
+        ) from exc
+    return sunrise or calculated_sunrise, sunset or calculated_sunset
+
+
+@lru_cache(maxsize=4096)
+def _calculated_solar_times(
+    day: date, latitude: float, longitude: float
+) -> tuple[datetime, datetime]:
+    # bioRad sunrise()/sunset() use suntools::crepuscule with elevation
+    # -0.268 degrees, without atmospheric refraction or radar-height correction.
+    # Astral's matching geometric calculation agrees to within one second for
+    # the validated UK archive; its default sunrise() definition is different.
+    observer = Observer(latitude=latitude, longitude=longitude, elevation=0)
+    return tuple(
+        time_at_elevation(
+            observer,
+            elevation=-0.268,
+            date=day,
+            direction=direction,
+            tzinfo=timezone.utc,
+            with_refraction=False,
+        )
+        for direction in (SunDirection.RISING, SunDirection.SETTING)
     )
 
 

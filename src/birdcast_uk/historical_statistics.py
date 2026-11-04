@@ -12,9 +12,11 @@ import csv
 import math
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from .observed import _solar_times
 
 FILE_RE = re.compile(r"^(?P<date>[0-9]{8})_(?P<pulse>lp|sp)_vpts\.csv$")
 
@@ -181,6 +183,7 @@ def add_profile_to_daily(
     gap_rows = 0
     row_count = 0
     bio_day = None
+    canonical_day_row = None
 
     for row in profile_rows:
         row_count += 1
@@ -207,8 +210,17 @@ def add_profile_to_daily(
         if ff is not None and (include_gap_primary or gap is not True):
             ff_sum += ff
             ff_count += 1
+        if "dbz_all" in row:
+            canonical_day_row = row
         if bio_day is None:
             bio_day = parse_bool(row.get("day"))
+
+    if bio_day is None and canonical_day_row is not None:
+        # Preserve the bioRad daylight diagnostic when standard CSV omits day.
+        # This does not change the primary day/twilight/night classification.
+        utc_timestamp = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+        sunrise, sunset = _solar_times(canonical_day_row, utc_timestamp, latitude, longitude)
+        bio_day = sunrise < utc_timestamp < sunset
 
     local_dt = local_solar_datetime(timestamp, longitude)
     local_date = local_dt.date().isoformat()
