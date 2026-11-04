@@ -3,9 +3,16 @@
   "use strict";
   const QC = { altitudeMin: 200, altitudeMax: 4000, sdVvpMin: 2, rainDbzh: 7, rainFraction: .8 };
   const METRICS = { mtr: ["Migration traffic rate", "birds km-1 h-1"], rtr: ["Reflectivity traffic rate", "cm2 km-1 h-1"], vid: ["Vertically integrated density", "birds km-2"], vir: ["Vertically integrated reflectivity", "cm2 km-2"] };
-  const number = (value) => { if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return NaN; const result = Number(value); return Number.isFinite(result) ? result : NaN; };
+  const number = (value) => {
+    if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return NaN;
+    const result = Number(value);
+    return Number.isFinite(result) ? result : NaN;
+  };
   const firstNumber = (...values) => values.map(number).find(Number.isFinite) ?? NaN;
-  const utcTime = (value) => { const text = String(value ?? "").trim().replace(" ", "T"); return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text : `${text}Z`); };
+  const utcTime = (value) => {
+    const text = String(value ?? "").trim().replace(" ", "T");
+    return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text : `${text}Z`);
+  };
   const mean = (values) => { const usable = values.filter(Number.isFinite); return usable.length ? usable.reduce((a, b) => a + b, 0) / usable.length : NaN; };
   const day = (value) => value.toISOString().slice(0, 10);
   const plusDays = (value, offset) => { const result = new Date(value.getTime()); result.setUTCDate(result.getUTCDate() + offset); return result; };
@@ -149,7 +156,51 @@
         }
       }
     }
-    normalise(rows) { const layers = new Map(); rows.forEach((row) => { const timestamp = Math.floor(utcTime(row.datetime) / 600000) * 600000; const height = number(row.height); if (!Number.isFinite(timestamp) || !Number.isFinite(height)) return; const key = `${timestamp}:${height}`; const entries = layers.get(key) || []; entries.push({ height, dens:number(row.dens), eta:number(row.eta), ff:number(row.ff), sdVvp:number(row.sd_vvp), dbzh:firstNumber(row.dbz_all, row.DBZH), gap:String(row.gap).toLowerCase() === "true" }); layers.set(key, entries); }); const profiles = new Map(); layers.forEach((entries, key) => { const [timestamp] = key.split(":"); const values = profiles.get(+timestamp) || []; values.push({ height:entries[0].height, dens:mean(entries.map((entry) => entry.dens)), eta:mean(entries.map((entry) => entry.eta)), ff:mean(entries.map((entry) => entry.ff)), sdVvp:mean(entries.map((entry) => entry.sdVvp)), dbzh:mean(entries.map((entry) => entry.dbzh)), gap:entries.some((entry) => entry.gap) }); profiles.set(+timestamp, values); }); const list = [...profiles.entries()].sort(([a], [b]) => a-b).map(([timestamp, values]) => ({timestamp, values, metrics:profileMetrics(values)})); return {profiles:list, first:list[0] && list[0].timestamp, last:list[list.length-1] && list[list.length-1].timestamp}; }
+    normalise(rows) {
+      const layers = new Map();
+      rows.forEach((row) => {
+        const timestamp = Math.floor(utcTime(row.datetime) / 600000) * 600000;
+        const height = number(row.height);
+        if (!Number.isFinite(timestamp) || !Number.isFinite(height)) return;
+        const key = `${timestamp}:${height}`;
+        const entries = layers.get(key) || [];
+        entries.push({
+          height,
+          dens: number(row.dens),
+          eta: number(row.eta),
+          ff: number(row.ff),
+          sdVvp: number(row.sd_vvp),
+          dbzh: firstNumber(row.dbz_all, row.DBZH),
+          gap: String(row.gap).toLowerCase() === "true",
+        });
+        layers.set(key, entries);
+      });
+
+      const profiles = new Map();
+      layers.forEach((entries, key) => {
+        const [timestamp] = key.split(":");
+        const values = profiles.get(+timestamp) || [];
+        values.push({
+          height: entries[0].height,
+          dens: mean(entries.map((entry) => entry.dens)),
+          eta: mean(entries.map((entry) => entry.eta)),
+          ff: mean(entries.map((entry) => entry.ff)),
+          sdVvp: mean(entries.map((entry) => entry.sdVvp)),
+          dbzh: mean(entries.map((entry) => entry.dbzh)),
+          gap: entries.some((entry) => entry.gap),
+        });
+        profiles.set(+timestamp, values);
+      });
+
+      const list = [...profiles.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([timestamp, values]) => ({timestamp, values, metrics: profileMetrics(values)}));
+      return {
+        profiles: list,
+        first: list[0] && list[0].timestamp,
+        last: list[list.length - 1] && list[list.length - 1].timestamp,
+      };
+    }
     context(selector) { const canvas = this.shadowRoot.querySelector(selector); const width = Math.max(540, Math.round(canvas.getBoundingClientRect().width || 760)); const height = +canvas.getAttribute("height"); const ratio = Math.min(2, devicePixelRatio || 1); canvas.width = width * ratio; canvas.height = height * ratio; const ctx = canvas.getContext("2d"); ctx.setTransform(ratio,0,0,ratio,0,0); return {ctx,width,height}; }
     draw() { if (!this.data || !this.data.profiles.length) return; const first=this.data.axisFirst ?? this.data.first,last=this.data.axisLast ?? this.data.last ?? first+1,interval=this.interval(); const renderCanvas=(selector,fn)=>{const c=this.context(selector);c.ctx.fillStyle="#080c0b";c.ctx.fillRect(0,0,c.width,c.height);fn(c.ctx,c.width,c.height);}; renderCanvas(".line",(ctx,width,height)=>{const m={l:52,r:12,t:12,b:44},values=this.data.profiles.map((profile)=>profile.metrics[this.metric]).filter(Number.isFinite),maximum=Math.max(...values,1);ctx.strokeStyle="#29332d";for(let i=0;i<4;i+=1){const y=m.t+i*(height-m.t-m.b)/3;ctx.beginPath();ctx.moveTo(m.l,y);ctx.lineTo(width-m.r,y);ctx.stroke();}drawTimeAxis(ctx,width,height,m,first,last,interval);ctx.strokeStyle="#e0a62e";ctx.lineWidth=1.7;ctx.beginPath();let started=false;this.data.profiles.forEach((profile)=>{const value=profile.metrics[this.metric];if(!Number.isFinite(value)){started=false;return;}const x=m.l+(profile.timestamp-first)/(last-first||1)*(width-m.l-m.r),y=height-m.b-value/maximum*(height-m.t-m.b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}});ctx.stroke();ctx.fillStyle="#bdc8c0";ctx.font="10px system-ui";[0,maximum/2,maximum].forEach((value,index)=>ctx.fillText(value.toPrecision(3),4,height-m.b-index*(height-m.t-m.b)/2+3));}); renderCanvas(".heat",(ctx,width,height)=>{const m={l:52,r:12,t:12,b:44},rows=this.data.profiles.flatMap((profile)=>profile.values.map((value)=>({...value,timestamp:profile.timestamp}))).filter((row)=>row.sdVvp>=QC.sdVvpMin&&!row.gap&&row.height>=QC.altitudeMin&&row.height<=QC.altitudeMax&&Number.isFinite(row.dens)),maximum=Math.max(...rows.map((row)=>row.dens),1),cellWidth=Math.max(2,(width-m.l-m.r)/(interval*6)+1);drawTimeAxis(ctx,width,height,m,first,last,interval);rows.forEach((row)=>{const fraction=Math.max(0,Math.min(1,Math.log1p(Math.max(0,row.dens))/Math.log1p(maximum))),x=m.l+(row.timestamp-first)/(last-first||1)*(width-m.l-m.r),y=height-m.b-(row.height-QC.altitudeMin)/(QC.altitudeMax-QC.altitudeMin)*(height-m.t-m.b);ctx.fillStyle=`hsl(${250-190*fraction},80%,${25+40*fraction}%)`;ctx.fillRect(x,y-3,cellWidth,5);});ctx.strokeStyle="#536159";ctx.strokeRect(m.l,m.t,width-m.l-m.r,height-m.t-m.b);ctx.fillStyle="#bdc8c0";ctx.font="10px system-ui";[200,2000,4000].forEach((metres)=>ctx.fillText(`${metres} m`,4,height-m.b-(metres-QC.altitudeMin)/(QC.altitudeMax-QC.altitudeMin)*(height-m.t-m.b)+3));}); }
   }
