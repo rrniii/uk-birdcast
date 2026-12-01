@@ -345,7 +345,7 @@ def run_cycle(args: argparse.Namespace) -> dict:
     def verify_gap(row: dict) -> None:
         stamp = row["date"].replace("-", "")
         url = (
-            f"{args.public_base_url.rstrip('/')}/ukmo-nimrod/vpts/current_ci_le4/"
+            f"{args.public_base_url.rstrip('/')}/ukmo-nimrod/vpts/current_ci_le4_range5_35km/"
             f"{row['radar']}/{stamp[:4]}/{stamp}_{row['pulse']}_vpts.csv"
         )
         if head_public_object(url) is not None:

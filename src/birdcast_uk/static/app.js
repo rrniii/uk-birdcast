@@ -54,7 +54,7 @@ const MTR_CUTOFF_BIRDS_KM_H = 10;
   })();
   const config = await fetchJson("config.json", {data_base_url: "../"});
   state.base = (config.data_base_url || "../").replace(/\/$/, "");
-  state.vptsObjectUrlTemplate = config.vpts_object_url_template || "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv";
+  state.vptsObjectUrlTemplate = config.vpts_object_url_template || "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4_range5_35km/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv";
   state.europePageUrl = config.europe_page_url || "/europe-bird-maps/";
   const comparisonIndexUrl = config.archive_comparison_index_url || "";
   const [historical, model, europe, archiveComparisonIndex] = await Promise.all([

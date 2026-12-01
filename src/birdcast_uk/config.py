@@ -14,7 +14,7 @@ DEFAULT_INTERNAL_ENDPOINT = "http://ncas-radar-o.s3.jc.rl.ac.uk"
 DEFAULT_BUCKET = "uk-wsr-visualizer-public"
 DEFAULT_AWS_PROFILE = "ncas-radar-o"
 
-BIORAD_VPTS_PREFIX = "ukmo-nimrod/vpts/current_ci_le4"
+BIORAD_VPTS_PREFIX = "ukmo-nimrod/vpts/current_ci_le4_range5_35km"
 BIORAD_MANIFEST_PREFIX = f"{OBJECT_PREFIX}/biorad/manifests"
 OBSERVED_PREFIX = f"{OBJECT_PREFIX}/archive/observed"
 ERA5_PREFIX = f"{OBJECT_PREFIX}/era5"
@@ -23,7 +23,7 @@ ECMWF_PREFIX = f"{OBJECT_PREFIX}/ecmwf"
 FORECAST_PREFIX = f"{OBJECT_PREFIX}/forecast"
 UKMO_PVOL_CATALOG_URL = f"{DEFAULT_PUBLIC_BASE_URL}/ukmo-nimrod/catalog/pvol/catalog.json"
 UKMO_VPTS_CATALOG_URL = (
-    f"{DEFAULT_PUBLIC_BASE_URL}/ukmo-nimrod/catalog/vpts/current_ci_le4/catalog.json"
+    f"{DEFAULT_PUBLIC_BASE_URL}/ukmo-nimrod/catalog/vpts/current_ci_le4_range5_35km/catalog.json"
 )
 ALOFT_PUBLIC_BASE_URL = "https://aloftdata.s3-eu-west-1.amazonaws.com"
 ALOFT_COVERAGE_URL = f"{ALOFT_PUBLIC_BASE_URL}/coverage.csv"

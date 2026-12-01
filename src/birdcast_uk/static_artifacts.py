@@ -232,7 +232,7 @@ def build_static_artifacts(
             "generated_at_utc": generated_at,
             "object_prefix": object_prefix,
             "vpts_catalog_url": UKMO_VPTS_CATALOG_URL,
-            "vpts_object_url_template": "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv",
+            "vpts_object_url_template": "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4_range5_35km/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv",
             "archive_sources": {
                 "jasmin-uk": {"kind": "vpts", "catalog_url": UKMO_VPTS_CATALOG_URL},
                 "aloft": {
@@ -299,7 +299,7 @@ def install_static_site(
             "generated_at_utc": generated_at,
             "object_prefix": object_prefix,
             "vpts_catalog_url": UKMO_VPTS_CATALOG_URL,
-            "vpts_object_url_template": "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv",
+            "vpts_object_url_template": "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4_range5_35km/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv",
             "archive_sources": {
                 "jasmin-uk": {"kind": "vpts", "catalog_url": UKMO_VPTS_CATALOG_URL},
                 "aloft": {
