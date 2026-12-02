@@ -75,7 +75,7 @@
     return { mtr: traffic("dens"), rtr: traffic("eta"), ...sums };
   }
   class CrowRadarDetail extends HTMLElement {
-    static get observedAttributes() { return ["radar", "radar-label", "date", "pulse", "interval-hours", "object-url-template", "dataset-id"]; }
+    static get observedAttributes() { return ["radar", "radar-label", "date", "pulse", "interval-hours", "object-url-template", "dataset-id", "detail-indexes", "detail-base-url"]; }
     constructor() { super(); this.attachShadow({ mode: "open" }); this.metric = "mtr"; this.data = null; this.request = 0; this.loadQueued = false; this.abortController = null; }
     connectedCallback() { this.queueLoad(); }
     disconnectedCallback() { if (this.abortController) this.abortController.abort(); }
@@ -136,8 +136,27 @@
       const first = intervalHours === 72 ? plusDays(centre, -1) : centre;
       const days = Array.from({ length: intervalHours / 24 }, (_, index) => plusDays(first, index));
       try {
+        const indexes = mixture ? JSON.parse(this.getAttribute("detail-indexes") || "{}") : {};
+        const indexLoads = new Map();
         const text = await Promise.all(days.map(async (value) => {
-          const response = await fetch(urlFor(template, radar, pulse, value), {signal});
+          let url = urlFor(template, radar, pulse, value);
+          if (mixture && Object.keys(indexes).length) {
+            const year = String(value.getUTCFullYear());
+            if (!indexes[year]) return {rows: [], coverage: {}};
+            if (!indexLoads.has(year)) indexLoads.set(year, fetch(indexes[year], {signal}).then(async response => {
+              if (!response.ok) throw new Error(`Detail index ${response.status}`);
+              const index = await response.json();
+              if (index.dataset_id !== "mixture-default") throw new Error("Unexpected detail index dataset");
+              return index;
+            }));
+            const index = await indexLoads.get(year);
+            const suffix = `/details/${radar}/${year}/${day(value).replace(/-/g, "")}_${pulse}.json`;
+            const record = index.files.find(item => item.path.endsWith(suffix));
+            if (!record) return {rows: [], coverage: {}};
+            if (!/^archive\/historical-mixture\/[A-Za-z0-9_-]+\/details\//.test(record.path) || record.path.includes("..")) throw new Error("Invalid detail asset path");
+            url = this.getAttribute("detail-base-url").replace(/\/$/, "") + "/" + record.path;
+          }
+          const response = await fetch(url, {signal});
           if (response.status === 404) return mixture ? {rows: [], coverage: {}} : "";
           if (!response.ok) throw new Error(`${response.status} for ${day(value)}`);
           return mixture ? response.json() : response.text();

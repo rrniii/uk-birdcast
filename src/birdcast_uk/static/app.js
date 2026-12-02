@@ -75,6 +75,7 @@ const MTR_CUTOFF_BIRDS_KM_H = 10;
   const query = new URLSearchParams(window.location.search);
   state.dataset = query.get("dataset") === "mixture-default" ? "mixture-default" : "original";
   Object.assign(state, state.datasets[state.dataset]);
+  refreshPublicationFreshness();
   if (query.get("date")?.match(/^\d{4}-\d{2}-\d{2}$/)) state.dates.observed = query.get("date");
   state.europe = europe && europe.data_available && ["published", "published-relative-research-product"].includes(europe.release_status) ? europe : null;
   state.archiveComparisonIndex = archiveComparisonIndex;
@@ -128,7 +129,13 @@ async function fetchJson(url, fallback) {
 async function refreshPublicationFreshness() {
   const node = document.getElementById("publicationFreshness");
   if (!node) return;
+  if (state.dataset === "mixture-default") {
+    node.dataset.state = "warning";
+    node.textContent = `Mixture observations through ${state.historical?.latest_date || "not published"}; modelled migration through ${state.model?.latest_time_utc?.slice(0, 10) || "not published"}. Research preview; retrospective data, not a live forecast.`;
+    return;
+  }
   const report = await fetchJson("freshness.json", null);
+  if (state.dataset !== "original") return;
   const checked = report && Date.parse(report.checked_at_utc);
   const age = Date.now() - checked;
   if (!report || !Number.isFinite(checked) || age > 3 * 60 * 60 * 1000 || age < -300000) {
@@ -281,6 +288,7 @@ function configureControls() {
     state.dates[state.view] = state.date;
     setRangeForView(); setViewAvailability();
     updateDatasetUrl();
+    refreshPublicationFreshness();
     await loadCurrentData(); render();
   });
   document.getElementById("latestDatasetDate").addEventListener("click", async () => {
@@ -374,6 +382,11 @@ function updateDatasetUrl() {
 function renderDatasetStatus() {
   const node = document.getElementById("datasetStatus");
   const manifest = activeManifest();
+  const validation = document.getElementById("mixtureValidationLink");
+  if (validation) {
+    validation.hidden = state.dataset !== "mixture-default" || state.view !== "modelled" || !manifest?.comparison;
+    validation.href = assetUrl(manifest?.comparison);
+  }
   if (!node) return;
   if (state.dataset === "original" || state.view === "europe") {
     node.textContent = "";
@@ -433,6 +446,8 @@ function render() {
   }
   if (!activeManifest()) {
     showUnavailable();
+    document.getElementById("mapSubtitle").textContent = "The selected dataset has not been published.";
+    document.getElementById("mapSummary").textContent = "The selected dataset is unavailable. Use the dataset selector to return to Original.";
     state.visibleRows = []; state.modelFrame = null; state.points = [];
     const canvas = document.getElementById("mapCanvas");
     canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
@@ -1160,7 +1175,7 @@ function syncCrowRadarDetail() {
   const section = document.getElementById("crowDetailSection");
   const detail = document.getElementById("crowRadarDetail");
   const comparisonStatus = document.getElementById("archiveComparisonStatus");
-  if (state.view !== "observed" || !state.selectedRadar) {
+  if (state.view !== "observed" || !state.selectedRadar || !state.historical || state.date < state.historical.first_date || state.date > state.historical.latest_date) {
     section.hidden = true;
     return;
   }
@@ -1172,6 +1187,9 @@ function syncCrowRadarDetail() {
   setCrowAttribute(detail, "pulse", state.pulse);
   setCrowAttribute(detail, "interval-hours", detail.getAttribute("interval-hours") || "24");
   setCrowAttribute(detail, "dataset-id", state.dataset);
+  setCrowAttribute(detail, "detail-indexes", state.dataset === "mixture-default"
+    ? JSON.stringify(Object.fromEntries(Object.entries(state.historical.assets.detail_indexes || {}).map(([year, path]) => [year, assetUrl(path)]))) : "{}");
+  setCrowAttribute(detail, "detail-base-url", state.base);
   setCrowAttribute(detail, "object-url-template", state.dataset === "mixture-default"
     ? assetUrl(state.historical.detail_url_template) : state.vptsObjectUrlTemplate);
   comparisonStatus.textContent = state.dataset === "mixture-default" ? "Default mixture processing: slow 1 m/s, fast 8 m/s. Density may be retained without correction; coverage is shown below." : archiveComparisonText(state.selectedRadar.slug);

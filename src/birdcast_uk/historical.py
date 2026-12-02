@@ -544,6 +544,7 @@ def build_historical_products(
     dataset_id: str = "original",
     detail_receipts: Path | None = None,
     colour_scales: dict | None = None,
+    reuse_details: dict | None = None,
 ) -> dict[str, object]:
     if dataset_id not in {"original", "mixture-default"}:
         raise ValueError("unsupported observation dataset")
@@ -753,7 +754,11 @@ def build_historical_products(
             )
             manifest["source"]["dataset"] = "bioRad default mixture 5–35 km"
             manifest["assets"]["detail_indexes"] = stage_details(
-                detail_receipts, staging_dir, asset_prefix
+                detail_receipts,
+                staging_dir,
+                asset_prefix,
+                reuse=reuse_details,
+                output_root=output_root,
             )
             manifest["detail_url_template"] = (
                 asset_prefix.as_posix() + "/details/{radar}/{yyyy}/{yyyymmdd}_{pulse}.json"

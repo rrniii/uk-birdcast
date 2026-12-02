@@ -208,6 +208,7 @@ def assemble(plan_path: Path, output: Path) -> dict:
     plan = json.loads(plan_path.read_text())
     components = {"lp": {}, "sp": {}}
     diagnostics = []
+    coverage_metrics = []
     for entry in plan["components"]:
         directory = Path(entry["output"])
         pulse, target = entry["pulse"], entry["target"]
@@ -241,6 +242,41 @@ def assemble(plan_path: Path, output: Path) -> dict:
             ],
         }
         diagnostics.extend(selected)
+        from .mixture_evaluation import score
+
+        with (directory / f"validation_{pulse}_{target}.csv").open(newline="") as stream:
+            predictions = list(csv.DictReader(stream))
+        for validation in ("leave_one_radar_out", "blocked_time"):
+            for group, lower, upper in (
+                ("retained_uncorrected", 0, 0),
+                ("partly_corrected", 0, 0.9),
+                ("corrected_at_least_90_percent", 0.9, 1),
+            ):
+                selected_rows = [
+                    row
+                    for row in predictions
+                    if row["validation"] == validation
+                    and (value := number(row["correction_fraction"])) is not None
+                    and (
+                        value == 0
+                        if group == "retained_uncorrected"
+                        else lower < value < upper
+                        if group == "partly_corrected"
+                        else lower <= value <= upper
+                    )
+                ]
+                coverage_metrics.append(
+                    {
+                        "pulse": pulse,
+                        "target": target,
+                        "validation": validation,
+                        "coverage_group": group,
+                        **score(
+                            [float(row["observed"]) for row in selected_rows],
+                            [float(row["predicted"]) for row in selected_rows],
+                        ),
+                    }
+                )
     manifest = {
         "schema_version": "uk-gamm-component-selection-v1",
         "selection_id": SELECTION_ID,
@@ -257,7 +293,12 @@ def assemble(plan_path: Path, output: Path) -> dict:
     }
     write(output, manifest)
     write(
-        output.with_name("validation.json"), {"selection_id": SELECTION_ID, "metrics": diagnostics}
+        output.with_name("validation.json"),
+        {
+            "selection_id": SELECTION_ID,
+            "metrics": diagnostics,
+            "coverage_metrics": coverage_metrics,
+        },
     )
     return {"manifest": str(output), "sha256": sha256(output), "components": 8}
 

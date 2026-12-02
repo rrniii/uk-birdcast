@@ -17,11 +17,53 @@ layers in the existing 200–4000 m interval. Coverage is not a calibration scor
 
 ## Implementation checkpoints
 
-- Shared adapter, regression tests, source/wind/output hash checks and bounded
-  radar-year archive workers implemented.
-- Pending: archive canary and full derived-products run; public manifests and
-  dataset selector; scientific model retraining and validation; recurring
-  updates, deployment, public verification and a completed recurring cycle.
+- Implemented: scientific adapter; separate manifests and selector; normalized
+  radar-detail profiles; bounded archive workers; eight fixed-form refits;
+  held-out and paired later-period diagnostics; initial prediction arrays;
+  guarded uploads; recurring observation and frozen-model updates.
+- The archive canary passed on LOTUS. The full derived archive is processing.
+  Runtime scientific validation, release review, production deployment, public
+  verification, catch-up and the first recurring cycle remain acceptance gates.
+
+## Operations
+
+Private staging never updates public latest. `submit-mixture-training.py` runs
+preparation, eight fits with at most two concurrent, and component assembly.
+`submit-mixture-delivery.py` depends on verified archive/model jobs and stages
+observations, 365 prediction days with at most four concurrent, later-period
+evaluation, and model release assembly. All jobs write durable receipts.
+
+The original model authority, original source VPTS, and 50 km products are
+untouched. ERA5 wind remains under its own `era5_wind` root. Mixture source
+products remain in `biorad_vpts/current_ci_le4_range5_35km_mixture/single-site`.
+Dashboard state is separate under `birdcast/data/mixture-cycle`.
+
+`mixture_publish` accepts only mixture publication plans. It uploads immutable
+assets with four workers, GET/hash verifies new objects, then compares public
+latest against its saved base before promotion. Identical detail files retain
+their earlier immutable URL via the yearly detail index. A previous verified
+publication receipt permits their reuse; changed data receive new URLs.
+
+After both initial products are public and verified, initialize a private
+state JSON containing `state=public_verified`, `inputs`, `build`,
+`publication_plan`, and `models_verified=true`. The paths must identify the
+verified observation build and its actual publication plan. Do not initialize
+this from submission, job state or an unverified local build.
+
+`submit-mixture-cycle.py` is intended for a separate daily 09:10 UTC entry.
+It depends on the latest existing ERA5 wind verification job, refuses duplicate
+active mixture cycles, and requires the verified initial state. Observations
+rebuild only affected radar-years, archive replaced mixture files, reuse other
+groups and preserve earlier public assets. Frozen-model updates reuse the exact
+retained ERA5 grids behind Original daily publication; no duplicate CDS request
+or model retraining is made. Missing retained weather grids cause a recorded
+wait, not substituted data. A no-change observation run verifies public latest
+and the newest detail files. Inspect completed jobs and public receipts before
+reporting the first recurring run as verified.
+
+Deployment still requires repository CI/review and an exact clean main commit.
+Keep forecast services disabled. Never advertise a research-preview model as a
+forecast or as an independent validation of biological separation.
 
 ## Accepted model contract
 

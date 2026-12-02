@@ -426,7 +426,7 @@ def _is_update_asset(value: object, suffix: str) -> bool:
     )
 
 
-def _model_extension_paths(source_dir: Path) -> list[Path]:
+def _model_extension_paths(source_dir: Path, product: str = "gam-era5") -> list[Path]:
     """Validate one append-only day against a private snapshot of public latest.
 
     Old assets are deliberately not re-uploaded. The caller must compare this
@@ -436,9 +436,16 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
     """
 
     previous = json.loads(_resolve_public_asset(source_dir, "previous-model.json").read_text())
-    current = json.loads(_resolve_public_asset(source_dir, "latest/gam-era5.json").read_text())
+    if product not in {"gam-era5", "gam-era5-mixture"}:
+        raise ValueError("invalid model product")
+    current = json.loads(_resolve_public_asset(source_dir, f"latest/{product}.json").read_text())
     for manifest in (previous, current):
-        _validate_selected_model_manifest(manifest)
+        if product == "gam-era5-mixture":
+            from .mixture_publication import validate_model
+
+            validate_model(manifest)
+        else:
+            _validate_selected_model_manifest(manifest)
         if manifest.get("data_available") is not True:
             raise ValueError("model extension requires data-bearing manifests")
     mutable = {"assets", "latest_time_utc", "generated_at_utc", "rolling_update"}
@@ -449,7 +456,7 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
     day = date.fromisoformat(previous["latest_time_utc"][:10]) + timedelta(days=1)
     if current["latest_time_utc"] != f"{day.isoformat()}T23:00:00Z":
         raise ValueError("model extension must append exactly the next complete day")
-    paths = ["latest/gam-era5.json", current["rolling_update"]["source"]]
+    paths = [f"latest/{product}.json", current["rolling_update"]["source"]]
     for pulse in ("lp", "sp"):
         daily = current["assets"][pulse]
         if {k: v for k, v in daily.items() if k != day.isoformat()} != previous["assets"][pulse]:
@@ -464,7 +471,11 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
 
 
 def build_model_extension_plan(
-    source_dir: Path, output: Path, *, object_prefix: str = OBJECT_PREFIX
+    source_dir: Path,
+    output: Path,
+    *,
+    object_prefix: str = OBJECT_PREFIX,
+    product: str = "gam-era5",
 ) -> dict:
     """Plan only the two new pulse assets, their provenance and the latest pointer."""
 
@@ -478,11 +489,11 @@ def build_model_extension_plan(
             sha256=_sha256(path),
             content_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
         ).to_dict()
-        for path in _model_extension_paths(root)
+        for path in _model_extension_paths(root, product)
     ]
     payload = {
         "generated_at_utc": utc_now(),
-        "products": ["gam-era5"],
+        "products": [product],
         "mode": "model_extension",
         "object_prefix": prefix,
         "source_dir": str(root),
@@ -703,11 +714,11 @@ def validate_publication_plan(plan_path: Path) -> dict[str, object]:
         raise ValueError("publication plan products must be unique")
     prefix = _normalise_object_prefix(str(payload.get("object_prefix") or ""))
     if payload.get("mode") == "model_extension":
-        if products != ["gam-era5"]:
-            raise ValueError("model extension may publish only gam-era5")
+        if len(products) != 1 or products[0] not in {"gam-era5", "gam-era5-mixture"}:
+            raise ValueError("model extension requires one model product")
         if _sha256(source_dir / "previous-model.json") != payload.get("base_manifest_sha256"):
             raise ValueError("model extension base snapshot changed")
-        paths = _model_extension_paths(source_dir)
+        paths = _model_extension_paths(source_dir, products[0])
     else:
         if payload.get("mode") is not None:
             raise ValueError("unknown publication plan mode")

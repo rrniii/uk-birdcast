@@ -81,6 +81,9 @@ def freeze(manifests: list[Path], output: Path) -> dict:
 def process_file(record: dict, radar: str, detail_root: Path, daily: dict) -> tuple[dict, list]:
     source, wind, mixture = (Path(record[k]) for k in ("source", "wind", "output"))
     provenance = json.loads(wind.with_suffix(".provenance.json").read_text())
+    for key, field in (("source_sha256", "source_sha256"), ("wind_sha256", "csv_sha256")):
+        if key in record and record[key] != provenance[field]:
+            raise ValueError("frozen mixture input provenance changed")
     checks = (
         (source, provenance["source_sha256"]),
         (wind, provenance["csv_sha256"]),
@@ -191,7 +194,7 @@ def worker(manifest: Path, output: Path, index: int) -> dict:
     return result
 
 
-def assemble(manifest: Path, output: Path, published_end: date) -> dict:
+def assemble(manifest: Path, output: Path, published_end: date | None = None) -> dict:
     frozen = json.loads(manifest.read_text())
     daily, coverage_rows, receipts = {}, {}, []
     for index, group in enumerate(frozen["groups"]):
@@ -200,7 +203,7 @@ def assemble(manifest: Path, output: Path, published_end: date) -> dict:
         if result["files"] != len(group["files"]) or result["manifest_sha256"] != sha256(manifest):
             raise ValueError(f"incomplete or stale group {index}")
         for key, values in json.loads((group_dir / "daily.json").read_text()):
-            if key[4] > published_end.isoformat():
+            if published_end and key[4] > published_end.isoformat():
                 continue
             accumulator = daily.setdefault(tuple(key), stats.empty_accumulator())
             for field, value in values.items():
@@ -232,13 +235,30 @@ def assemble(manifest: Path, output: Path, published_end: date) -> dict:
             acc["first_date"] = min(acc["first_date"], record["date"])
             acc["last_date"] = max(acc["last_date"], record["date"])
     rows = stats.finalize_daily_rows(daily)
-    if not rows or max(row["date"] for row in rows) != published_end.isoformat():
-        raise ValueError("declared local-day boundary is not covered")
     radars = {g["radar"] for g in frozen["groups"]}
     present = {(r["radar"], r["pulse"], r["date"]) for r in receipts}
     usable = {(r["radar"], r["pulse"], r["date"]) for r in rows if r["row_count_used"]}
     from datetime import timedelta
 
+    if published_end is None:
+        for candidate in sorted({r["date"] for r in rows}, reverse=True):
+            day = date.fromisoformat(candidate)
+            if all(
+                (radar, pulse, candidate) in usable
+                and all(
+                    (radar, pulse, (day + timedelta(days=offset)).strftime("%Y%m%d")) in present
+                    for offset in (-1, 0, 1)
+                )
+                for radar in radars
+                for pulse in ("lp", "sp")
+            ):
+                published_end = day
+                break
+        if published_end is None:
+            raise ValueError("no complete all-radar local-day boundary")
+        rows = [r for r in rows if r["date"] <= published_end.isoformat()]
+    if not rows or max(row["date"] for row in rows) != published_end.isoformat():
+        raise ValueError("declared local-day boundary is not covered")
     for radar in radars:
         for pulse in ("lp", "sp"):
             if (radar, pulse, published_end.isoformat()) not in usable:

@@ -104,7 +104,8 @@ def test_crow_detail_uses_safe_dynamic_text_and_cancels_superseded_fetches() -> 
     assert 'button.setAttribute("aria-pressed", String(active))' in crow
     assert "queueMicrotask" in crow
     assert "new AbortController()" in crow
-    assert "fetch(urlFor(template, radar" in crow
+    assert "urlFor(template, radar" in crow
+    assert "fetch(url, {signal})" in crow
     assert "{signal}" in crow
     assert 'if (error.name === "AbortError") return' in crow
     assert "const hasProfiles = Boolean(this.data && this.data.profiles.length)" in crow

@@ -293,6 +293,7 @@ for (pulse in spec$pulses) {
         method = "fREML", discrete = use_discrete, nthreads = threads,
         knots = temporal_knots, family = fit_family(is_intensity)
       )
+      if (!is.null(spec$mixture_contract) && (isFALSE(model$converged) || any(!is.finite(coef(model))))) stop("non-converged mixture radar fold")
       # The radar random effect is excluded for spatial transfer. Give mgcv a
       # level present in the fitted data so it does not warn about the
       # intentionally held-out factor level.
@@ -332,6 +333,7 @@ for (pulse in spec$pulses) {
         method = "fREML", discrete = use_discrete, nthreads = threads,
         knots = temporal_knots, family = fit_family(is_intensity)
       )
+      if (!is.null(spec$mixture_contract) && (isFALSE(time_model$converged) || any(!is.finite(coef(time_model))))) stop("non-converged mixture temporal fold")
       time_predicted <- predict_response(time_model, blocked$test, is_intensity) + wind_component(blocked$test, target, vector_wind_offset)
       time_metrics <- score(blocked$test[[target]], time_predicted)
       if (isTRUE(spec$validation$write_prediction_rows)) {
