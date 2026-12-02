@@ -58,9 +58,9 @@ def test_empty_and_dynamic_frontend_states_are_exposed_accessibly() -> None:
     styles = static_text("styles.css")
 
     unavailable = app[
-        app.index("if (!state.historical && !state.model && !state.europe)") : app.index(
-            "if (!state.historical) state.view"
-        )
+        app.index(
+            "if (!Object.values(state.datasets).some(item => item.historical || item.model) && !state.europe)"
+        ) : app.index('if (!state.historical && state.dataset === "original") state.view')
     ]
     assert "configureControls()" not in unavailable
     assert "setDataControlsDisabled(true)" in unavailable

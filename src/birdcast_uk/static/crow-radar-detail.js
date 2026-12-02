@@ -75,7 +75,7 @@
     return { mtr: traffic("dens"), rtr: traffic("eta"), ...sums };
   }
   class CrowRadarDetail extends HTMLElement {
-    static get observedAttributes() { return ["radar", "radar-label", "date", "pulse", "interval-hours", "object-url-template"]; }
+    static get observedAttributes() { return ["radar", "radar-label", "date", "pulse", "interval-hours", "object-url-template", "dataset-id"]; }
     constructor() { super(); this.attachShadow({ mode: "open" }); this.metric = "mtr"; this.data = null; this.request = 0; this.loadQueued = false; this.abortController = null; }
     connectedCallback() { this.queueLoad(); }
     disconnectedCallback() { if (this.abortController) this.abortController.abort(); }
@@ -94,6 +94,9 @@
       this.shadowRoot.innerHTML = `<style>:host{display:block;color:#e9efeb;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.box{border:1px solid #34403a;background:#0d1210}.head{display:flex;justify-content:space-between;align-items:start;flex-wrap:wrap;gap:9px;padding:12px 14px;border-bottom:1px solid #34403a}.title{font-weight:700;font-size:15px}.meta,.note{color:#aeb9b2;font-size:11px}.tools{display:flex;gap:6px}.metric-control{display:block}button,select{padding:6px 8px;background:#151c18;color:#edf4ef;border:1px solid #526159;font:inherit;font-size:11px}button.active{background:#e0a62e;color:#111;border-color:#e0a62e}button:focus-visible,select:focus-visible{outline:3px solid #75d5df;outline-offset:2px}.status{padding:11px 14px;color:#bdc8c0;font-size:12px}.status.error{color:#ffb1a6}.chart{padding:10px 14px 14px}.chart[hidden]{display:none}.chart h4{margin:0 0 6px;font-size:12px}.canvas-wrap{overflow-x:auto}canvas{display:block;width:100%;min-width:540px;background:#080c0b;border:1px solid #263029}.note{padding:0 14px 13px}.visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}@media(max-width:650px){.tools{width:100%;justify-content:space-between}}</style><section class="box" aria-labelledby="detail-title"><header class="head"><div><div id="detail-title" class="title"></div><div class="meta"></div></div><div class="tools"><button type="button" data-i="24">1 day</button><button type="button" data-i="72">3 days</button><label class="metric-control"><span class="visually-hidden">Profile metric</span><select></select></label></div></header><div class="status" role="status" aria-live="polite" aria-atomic="true"></div><div class="chart" hidden><h4></h4><div class="canvas-wrap"><canvas class="line" height="170" role="img"></canvas></div></div><div class="chart" hidden><h4>Vertical profile density</h4><div class="canvas-wrap"><canvas class="heat" height="240" role="img"></canvas></div></div><p class="note">The raw VPTS archive stays in the Object Store. Rain-contaminated profiles are retained for density but excluded from MTR/RTR.</p></section>`;
       this.shadowRoot.querySelector(".title").textContent = `${label} radar detail`;
       this.shadowRoot.querySelector(".meta").textContent = `CROW metrics · 200–4000 m · ${(this.getAttribute("pulse") || "lp").toUpperCase()} · 10-minute UTC`;
+      if (this.getAttribute("dataset-id") === "mixture-default") {
+        this.shadowRoot.querySelector(".note").textContent = "Mixture-cleaned with bioRad defaults. Speed and direction come from corrected vectors. Density is retained where correction cannot be calculated. Rain-contaminated profiles are excluded from MTR/RTR.";
+      }
       const status = this.shadowRoot.querySelector(".status");
       status.textContent = String(message || "");
       status.classList.toggle("error", Boolean(error));
@@ -125,25 +128,31 @@
       if (!radar || !template || !selected) { this.data = null; this.render("Select a radar and date to load raw VPTS profiles."); return; }
       this.abortController = new AbortController();
       const signal = this.abortController.signal;
+      const mixture = this.getAttribute("dataset-id") === "mixture-default";
       const pulse = this.getAttribute("pulse") || "lp";
       const intervalHours = this.interval();
-      this.data = null; this.render("Loading raw VPTS profiles from the Object Store…"); this.dispatchEvent(new CustomEvent("crow-loading", { bubbles: true }));
+      this.data = null; this.render(mixture ? "Loading verified mixture profiles…" : "Loading raw VPTS profiles from the Object Store…"); this.dispatchEvent(new CustomEvent("crow-loading", { bubbles: true }));
       const centre = new Date(`${selected}T00:00:00Z`);
       const first = intervalHours === 72 ? plusDays(centre, -1) : centre;
       const days = Array.from({ length: intervalHours / 24 }, (_, index) => plusDays(first, index));
       try {
         const text = await Promise.all(days.map(async (value) => {
           const response = await fetch(urlFor(template, radar, pulse, value), {signal});
-          if (response.status === 404) return "";
+          if (response.status === 404) return mixture ? {rows: [], coverage: {}} : "";
           if (!response.ok) throw new Error(`${response.status} for ${day(value)}`);
-          return response.text();
+          return mixture ? response.json() : response.text();
         }));
         if (id !== this.request) return;
-        this.data = this.normalise(text.flatMap((value) => value ? rowsFromCsv(value) : []));
+        if (mixture && text.some(value => value.rows.length && value.dataset_id !== "mixture-default")) throw new Error("Unexpected radar-detail dataset");
+        this.data = this.normalise(text.flatMap((value) => mixture ? value.rows : value ? rowsFromCsv(value) : []));
+        const counts = {corrected: 0, retained_uncorrected: 0, missing: 0};
+        if (mixture) for (const value of text) for (const key of Object.keys(counts)) counts[key] += value.coverage?.[key] || 0;
+        const contributing = counts.corrected + counts.retained_uncorrected;
+        const coverageText = mixture ? ` Correction calculated for ${contributing ? (100 * counts.corrected / contributing).toFixed(1) : "0"}% of contributing layers; ${counts.retained_uncorrected} retained without correction, ${counts.missing} missing.` : "";
         this.data.axisFirst = first.getTime();
         this.data.axisLast = plusDays(first, days.length).getTime();
         const message = this.data.profiles.length
-          ? `${this.data.profiles.length} ten-minute profiles loaded. ${day(first)} to ${day(plusDays(first, days.length - 1))}.`
+          ? `${this.data.profiles.length} ten-minute profiles loaded. ${day(first)} to ${day(plusDays(first, days.length - 1))}.${coverageText}`
           : `No ten-minute profiles are available from ${day(first)} to ${day(plusDays(first, days.length - 1))}.`;
         this.render(message);
         this.draw();

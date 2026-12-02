@@ -541,7 +541,15 @@ def build_historical_products(
     radars_path: Path,
     boundary_source: str | Path = NATURAL_EARTH_10M_COUNTRIES_URL,
     expected_latest_date: str | None = None,
+    dataset_id: str = "original",
+    detail_receipts: Path | None = None,
+    colour_scales: dict | None = None,
 ) -> dict[str, object]:
+    if dataset_id not in {"original", "mixture-default"}:
+        raise ValueError("unsupported observation dataset")
+    product = "historical-mixture" if dataset_id == "mixture-default" else "historical"
+    if dataset_id == "mixture-default" and detail_receipts is None:
+        raise ValueError("mixture publication requires verified detail receipts")
     missing = [name for name in REQUIRED_SOURCE_FILES if not (source_dir / name).is_file()]
     if missing:
         raise FileNotFoundError(f"historical source is missing: {', '.join(missing)}")
@@ -580,7 +588,7 @@ def build_historical_products(
         radars_path=radars_path,
         boundary=boundary,
     )
-    archive_root = output_root / "archive" / "historical"
+    archive_root = output_root / "archive" / product
     archive_root.mkdir(parents=True, exist_ok=True)
     release_dir = archive_root / release_id
     if release_dir.exists():
@@ -593,7 +601,7 @@ def build_historical_products(
         if not isinstance(existing, dict) or existing.get("release_id") != release_id:
             raise ValueError(f"existing historical release identity is invalid: {release_dir}")
         _validate_historical_release(release_dir, existing, output_root=output_root)
-        _write_compact_json(output_root / "latest" / "historical.json", existing)
+        _write_compact_json(output_root / "latest" / f"{product}.json", existing)
         existing_assets = existing.get("assets", {})
         plots = existing_assets.get("plots", []) if isinstance(existing_assets, dict) else []
         return {
@@ -610,7 +618,7 @@ def build_historical_products(
             "output_root": str(output_root),
         }
     staging_dir = Path(mkdtemp(prefix=f".{release_id}.", dir=archive_root))
-    asset_prefix = Path("archive") / "historical" / release_id
+    asset_prefix = Path("archive") / product / release_id
     daily_dir = staging_dir / "daily"
     daily_dir.mkdir(parents=True)
 
@@ -735,10 +743,28 @@ def build_historical_products(
                 "release_manifest": (asset_prefix / "manifest.json").as_posix(),
             },
         }
+        if dataset_id == "mixture-default":
+            from .mixture_publication import stage_details
+
+            manifest.update(
+                dataset_id=dataset_id,
+                processing=analysis,
+                label="Mixture-cleaned — bioRad defaults",
+            )
+            manifest["source"]["dataset"] = "bioRad default mixture 5–35 km"
+            manifest["assets"]["detail_indexes"] = stage_details(
+                detail_receipts, staging_dir, asset_prefix
+            )
+            manifest["detail_url_template"] = (
+                asset_prefix.as_posix() + "/details/{radar}/{yyyy}/{yyyymmdd}_{pulse}.json"
+            )
+            if colour_scales is None:
+                raise ValueError("mixture comparison requires original colour scales")
+            manifest["colour_scales"] = colour_scales
         _write_compact_json(staging_dir / "manifest.json", manifest)
         os.replace(staging_dir, release_dir)
         _validate_historical_release(release_dir, manifest, output_root=output_root)
-        _write_compact_json(output_root / "latest" / "historical.json", manifest)
+        _write_compact_json(output_root / "latest" / f"{product}.json", manifest)
         return {
             "ok": True,
             "generated_at_utc": generated_at,

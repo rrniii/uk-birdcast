@@ -34,7 +34,9 @@ MODEL_TARGETS = {
     "bird_u_ms",
     "bird_v_ms",
 }
-PUBLICATION_PRODUCTS = frozenset({"historical", "gam-era5"})
+PUBLICATION_PRODUCTS = frozenset(
+    {"historical", "gam-era5", "historical-mixture", "gam-era5-mixture"}
+)
 
 
 @dataclass(frozen=True)
@@ -121,12 +123,20 @@ def validate_release(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("data_available") is not True:
             raise ValueError(f"required product {product} is not data-bearing")
-        if product == "historical":
-            _validate_historical_manifest(source_dir, manifest)
+        if product in {"historical", "historical-mixture"}:
+            _validate_historical_manifest(source_dir, manifest, product=product)
         elif product == "gam-era5":
             _validate_selected_model_manifest(manifest)
+        elif product == "gam-era5-mixture":
+            from .mixture_publication import validate_model
+
+            validate_model(manifest)
         missing = []
         asset_paths = list(_manifest_asset_paths(manifest))
+        if product == "historical-mixture":
+            from .mixture_publication import validate_details
+
+            asset_paths.extend(validate_details(source_dir, manifest))
         for asset in asset_paths:
             if asset.startswith(("http://", "https://")):
                 raise ValueError(f"public product {product} may not reference an external asset")
@@ -187,7 +197,12 @@ def _product_paths(source_dir: Path, products: tuple[str, ...]) -> list[Path]:
         manifest_path = _resolve_public_asset(root, f"latest/{product}.json")
         selected.add(manifest_path)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for asset in _manifest_asset_paths(manifest):
+        asset_paths = list(_manifest_asset_paths(manifest))
+        if product == "historical-mixture":
+            from .mixture_publication import validate_details
+
+            asset_paths.extend(validate_details(root, manifest))
+        for asset in asset_paths:
             if asset.startswith(("http://", "https://")):
                 continue
             selected.add(_resolve_public_asset(root, asset))
@@ -210,7 +225,9 @@ def _validate_forecast_tombstone(source_dir: Path) -> None:
         raise ValueError("forecast tombstone must explicitly disable an empty forecast")
 
 
-def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object]) -> None:
+def _validate_historical_manifest(
+    source_dir: Path, manifest: dict[str, object], *, product: str = "historical"
+) -> None:
     """Validate the immutable catch-up release before its latest pointer moves."""
 
     if manifest.get("schema_version") != "live-uk-bird-maps-historical-1.2":
@@ -276,6 +293,10 @@ def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object])
         "plots",
         "release_manifest",
     }
+    if product == "historical-mixture":
+        expected_asset_keys.add("detail_indexes")
+        if manifest.get("dataset_id") != "mixture-default":
+            raise ValueError("mixture product has wrong dataset identity")
     if set(assets) != expected_asset_keys:
         raise ValueError("historical product contains unexpected asset keys")
     if manifest.get("comparison") is not None or manifest.get("validation_url") is not None:
@@ -283,7 +304,7 @@ def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object])
     daily = assets.get("daily_by_year")
     if not isinstance(daily, dict) or set(daily) != {str(year) for year in expected_years}:
         raise ValueError("historical daily assets do not match its year coverage")
-    release_prefix = f"archive/historical/{release_id}/"
+    release_prefix = f"archive/{product}/{release_id}/"
     asset_paths = list(_asset_paths(assets))
     if not asset_paths or any(not path.startswith(release_prefix) for path in asset_paths):
         raise ValueError("historical assets must stay inside the immutable release")

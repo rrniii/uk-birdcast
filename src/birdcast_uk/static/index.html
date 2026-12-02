@@ -22,6 +22,7 @@
 
     <main>
       <p id="publicationFreshness" class="publication-freshness" role="status" aria-live="polite">Checking published-data freshness…</p>
+      <p id="datasetStatus" class="publication-freshness" role="status" aria-live="polite"></p>
       <section class="explorer" aria-labelledby="mapTitle">
         <div class="toolbar">
           <nav class="view-tabs" aria-label="Bird map view">
@@ -30,6 +31,11 @@
             <button type="button" data-view="europe" aria-pressed="false">European analysis</button>
           </nav>
           <div class="control-bar">
+            <label><span>Dataset</span><select id="datasetSelect">
+              <option value="original">Original</option>
+              <option value="mixture-default">Mixture-cleaned</option>
+            </select></label>
+            <button id="latestDatasetDate" type="button" hidden>Latest available date</button>
             <label>
               <span>Date</span>
               <input id="dateInput" type="date">

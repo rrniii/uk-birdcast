@@ -11,6 +11,8 @@ const COLOUR_SCHEMES = {
 
 const state = {
   base: "../",
+  dataset: "original",
+  datasets: {},
   historical: null,
   model: null,
   europe: null,
@@ -57,23 +59,32 @@ const MTR_CUTOFF_BIRDS_KM_H = 10;
   state.vptsObjectUrlTemplate = config.vpts_object_url_template || "https://ncas-radar-o.s3-ext.jc.rl.ac.uk/uk-wsr-visualizer-public/ukmo-nimrod/vpts/current_ci_le4_range5_35km/{radar}/{yyyy}/{yyyymmdd}_{pulse}_vpts.csv";
   state.europePageUrl = config.europe_page_url || "/europe-bird-maps/";
   const comparisonIndexUrl = config.archive_comparison_index_url || "";
-  const [historical, model, europe, archiveComparisonIndex] = await Promise.all([
+  const [historical, model, europe, archiveComparisonIndex, mixtureHistorical, mixtureModel] = await Promise.all([
     fetchJson(`${state.base}/latest/historical.json`, null),
     fetchJson(`${state.base}/latest/gam-era5.json`, null),
     fetchJson(config.europe_manifest_url || "", null),
     fetchJson(comparisonIndexUrl, null),
+    fetchJson(`${state.base}/latest/historical-mixture.json`, null),
+    fetchJson(`${state.base}/latest/gam-era5-mixture.json`, null),
   ]);
   state.historical = historical && historical.data_available ? historical : null;
   state.model = model && model.data_available ? model : null;
+  state.datasets = {original: {historical: state.historical, model: state.model},
+    "mixture-default": {historical: mixtureHistorical?.data_available ? mixtureHistorical : null,
+      model: mixtureModel?.data_available ? mixtureModel : null}};
+  const query = new URLSearchParams(window.location.search);
+  state.dataset = query.get("dataset") === "mixture-default" ? "mixture-default" : "original";
+  Object.assign(state, state.datasets[state.dataset]);
+  if (query.get("date")?.match(/^\d{4}-\d{2}-\d{2}$/)) state.dates.observed = query.get("date");
   state.europe = europe && europe.data_available && ["published", "published-relative-research-product"].includes(europe.release_status) ? europe : null;
   state.archiveComparisonIndex = archiveComparisonIndex;
-  if (!state.historical && !state.model && !state.europe) {
+  if (!Object.values(state.datasets).some(item => item.historical || item.model) && !state.europe) {
     showUnavailable();
     setViewAvailability();
     setDataControlsDisabled(true);
     return;
   }
-  if (!state.historical) state.view = state.model ? "modelled" : "europe";
+  if (!state.historical && state.dataset === "original") state.view = state.model ? "modelled" : "europe";
   const boundaryPath = (state.historical && state.historical.assets && state.historical.assets.boundary)
     || (state.model && state.model.assets && state.model.assets.boundary);
   state.boundary = await fetchJson("regional-boundaries.geojson", null)
@@ -178,7 +189,7 @@ function setRangeForView() {
   const first = state.view === "modelled" ? manifest.first_time_utc.slice(0, 10) : manifest.first_date;
   const latest = state.view === "modelled" ? manifest.latest_time_utc.slice(0, 10) : manifest.latest_date;
   const saved = state.dates[state.view];
-  state.date = saved && first <= saved && saved <= latest ? saved : latest;
+  state.date = saved || latest;
   state.dates[state.view] = state.date;
   const input = document.getElementById("dateInput");
   input.min = first;
@@ -206,7 +217,7 @@ async function fetchHistoricalPayloadForDate(date) {
 }
 
 function modelDayKey(date = state.date, pulse = state.pulse) {
-  return `${date || ""}|${pulse || ""}`;
+  return `${state.dataset}|${date || ""}|${pulse || ""}`;
 }
 
 function currentModelDayPayload() {
@@ -216,6 +227,7 @@ function currentModelDayPayload() {
 function loadRequest() {
   return {
     generation: ++state.loadGeneration,
+    dataset: state.dataset,
     view: state.view,
     date: state.date,
     pulse: state.pulse,
@@ -223,7 +235,8 @@ function loadRequest() {
 }
 
 function loadIsCurrent(request) {
-  return request.generation === state.loadGeneration
+  return request.dataset === state.dataset
+    && request.generation === state.loadGeneration
     && request.view === state.view
     && request.date === state.date
     && request.pulse === state.pulse;
@@ -258,6 +271,25 @@ async function loadCurrentData() {
 }
 
 function configureControls() {
+  document.getElementById("datasetSelect").value = state.dataset;
+  document.getElementById("datasetSelect").addEventListener("change", async (event) => {
+    invalidateLoads();
+    state.dataset = event.target.value;
+    Object.assign(state, state.datasets[state.dataset]);
+    state.yearPayload = null; state.modelDayPayload = null; state.modelDayKey = null;
+    state.visibleRows = []; state.statusRows = []; state.modelFrame = null;
+    state.dates[state.view] = state.date;
+    setRangeForView(); setViewAvailability();
+    updateDatasetUrl();
+    await loadCurrentData(); render();
+  });
+  document.getElementById("latestDatasetDate").addEventListener("click", async () => {
+    const manifest = activeManifest();
+    if (!manifest) return;
+    state.date = state.view === "modelled" ? manifest.latest_time_utc.slice(0, 10) : manifest.latest_date;
+    state.dates[state.view] = state.date;
+    setRangeForView(); await loadCurrentData(); render();
+  });
   document.querySelectorAll(".view-tabs button").forEach((button) => {
     button.addEventListener("click", async () => {
       const next = button.dataset.view;
@@ -332,6 +364,49 @@ function bindSegment(id, key, beforeRender) {
   });
 }
 
+function updateDatasetUrl() {
+  const url = new URL(window.location.href);
+  url.searchParams.set("dataset", state.dataset);
+  if (state.date) url.searchParams.set("date", state.date);
+  window.history.replaceState(null, "", url);
+}
+
+function renderDatasetStatus() {
+  const node = document.getElementById("datasetStatus");
+  const manifest = activeManifest();
+  if (!node) return;
+  if (state.dataset === "original" || state.view === "europe") {
+    node.textContent = "";
+    document.getElementById("latestDatasetDate").hidden = true;
+    return;
+  }
+  const label = state.view === "modelled" ? "Mixture-based model — research preview" : "Mixture-cleaned — bioRad defaults";
+  if (!manifest) {
+    node.textContent = `${label}: not yet published. Original remains available in the dataset selector.`;
+    document.getElementById("latestDatasetDate").hidden = true;
+    return;
+  }
+  const first = state.view === "modelled" ? manifest.first_time_utc.slice(0, 10) : manifest.first_date;
+  const latest = state.view === "modelled" ? manifest.latest_time_utc.slice(0, 10) : manifest.latest_date;
+  const outside = state.date < first || state.date > latest;
+  document.getElementById("latestDatasetDate").hidden = !outside;
+  node.textContent = `${label}. Published through ${latest}. ` +
+    (outside ? "The selected date is unavailable. " : "") +
+    (state.view === "modelled" ? "Experimental predictions; ERA5 is used in both the cleaned targets and the predictors. " + (manifest.limitations || []).join(" ") :
+      "Defaults retain density where correction cannot be calculated. " + mixtureCoverageText(state.visibleRows));
+}
+
+function mixtureCoverageText(rows) {
+  let corrected = 0, retained = 0, missing = 0;
+  for (const row of rows) {
+    corrected += finiteNumber(row.mixture_corrected) || 0;
+    retained += finiteNumber(row.mixture_retained_uncorrected) || 0;
+    missing += finiteNumber(row.mixture_missing) || 0;
+  }
+  const total = corrected + retained;
+  return total ? `Correction calculated for ${(100 * corrected / total).toFixed(1)}% of contributing layers; ${formatInteger(retained)} retained without correction, ${formatInteger(missing)} missing.` : "No contributing layers on this date.";
+}
+
 function render() {
   const isEurope = state.view === "europe";
   const explorer = document.querySelector(".explorer");
@@ -356,20 +431,31 @@ function render() {
     document.getElementById("plotsSection").hidden = true;
     return;
   }
+  if (!activeManifest()) {
+    showUnavailable();
+    state.visibleRows = []; state.modelFrame = null; state.points = [];
+    const canvas = document.getElementById("mapCanvas");
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    document.getElementById("networkValue").textContent = "Unavailable";
+    document.getElementById("networkUnit").textContent = "Selected dataset has no published product";
+    renderDatasetStatus(); updateDatasetUrl();
+    return;
+  }
   updatePressedButtons("#pulseControl button", state.pulse);
   updatePressedButtons("#modelMetricControl button", state.modelMetric);
   document.getElementById("colourSchemeSelect").value = state.colourScheme;
   document.getElementById("dateInput").value = state.date;
   document.getElementById("hourInput").value = state.hour;
   document.getElementById("hourValue").textContent = `${String(state.hour).padStart(2, "0")}:00`;
-  const vectorsValidated = state.view !== "modelled" || state.pulse === "sp";
+  const vectorsValidated = state.view !== "modelled" || state.pulse === "sp" || state.dataset === "mixture-default";
   const arrowsToggle = document.getElementById("arrowsToggle");
   arrowsToggle.disabled = !vectorsValidated;
   arrowsToggle.setAttribute("aria-disabled", String(!vectorsValidated));
   arrowsToggle.title = vectorsValidated ? "" : "LP vector transfer is not validated away from reporting radars";
-  document.getElementById("arrowsLabel").textContent = vectorsValidated ? "Bird vectors" : "Bird vectors (SP only)";
+  document.getElementById("arrowsLabel").textContent = state.dataset === "mixture-default" ? "Bird vectors (experimental)" : vectorsValidated ? "Bird vectors" : "Bird vectors (SP only)";
   document.getElementById("plotsSection").hidden = state.view === "modelled";
   if (state.view === "modelled") renderModelled(); else renderObserved();
+  renderDatasetStatus(); updateDatasetUrl();
 }
 
 function updatePressedButtons(selector, activeValue) {
@@ -419,6 +505,7 @@ function aggregateObservedRows(rows) {
       _heightProfiles: 0,
       _speedTotal: 0,
       _speedProfiles: 0,
+      mixture_corrected: 0, mixture_retained_uncorrected: 0, mixture_missing: 0,
     };
     const parsedProfiles = finiteNumber(row.profiles);
     const profiles = parsedProfiles !== null && parsedProfiles > 0 ? parsedProfiles : 0;
@@ -428,6 +515,7 @@ function aggregateObservedRows(rows) {
       current._vidCount += 1;
     }
     current.profiles += profiles;
+    for (const key of ["mixture_corrected", "mixture_retained_uncorrected", "mixture_missing"]) current[key] += finiteNumber(row[key]) || 0;
     for (const [metric, total, denominator] of [
       ["height_m", "_heightTotal", "_heightProfiles"],
       ["speed_ms", "_speedTotal", "_speedProfiles"],
@@ -708,7 +796,9 @@ function drawModelledField(ctx, width, height) {
     }
   }
   ctx.globalAlpha = 1;
-  if (state.showArrows && state.pulse === "sp") drawVectors(ctx, width, height, cells, scale);
+  const originalVectorsVisible = state.showArrows && state.pulse === "sp";
+  const researchVectorsVisible = state.showArrows && state.dataset === "mixture-default";
+  if (originalVectorsVisible || researchVectorsVisible) drawVectors(ctx, width, height, cells, scale);
 }
 
 function drawVectors(ctx, width, height, cells, scale) {
@@ -1075,14 +1165,16 @@ function syncCrowRadarDetail() {
     return;
   }
   section.hidden = false;
-  document.getElementById("crowDetailHeading").textContent = `${state.selectedRadar.label} raw radar profiles`;
+  document.getElementById("crowDetailHeading").textContent = `${state.selectedRadar.label} ${state.dataset === "mixture-default" ? "mixture-cleaned" : "original"} radar profiles`;
   setCrowAttribute(detail, "radar", state.selectedRadar.slug);
   setCrowAttribute(detail, "radar-label", state.selectedRadar.label);
   setCrowAttribute(detail, "date", state.date);
   setCrowAttribute(detail, "pulse", state.pulse);
   setCrowAttribute(detail, "interval-hours", detail.getAttribute("interval-hours") || "24");
-  setCrowAttribute(detail, "object-url-template", state.vptsObjectUrlTemplate);
-  comparisonStatus.textContent = archiveComparisonText(state.selectedRadar.slug);
+  setCrowAttribute(detail, "dataset-id", state.dataset);
+  setCrowAttribute(detail, "object-url-template", state.dataset === "mixture-default"
+    ? assetUrl(state.historical.detail_url_template) : state.vptsObjectUrlTemplate);
+  comparisonStatus.textContent = state.dataset === "mixture-default" ? "Default mixture processing: slow 1 m/s, fast 8 m/s. Density may be retained without correction; coverage is shown below." : archiveComparisonText(state.selectedRadar.slug);
 }
 
 function archiveComparisonText(radar) {

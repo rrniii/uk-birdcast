@@ -381,6 +381,8 @@ def publish_wide_reanalysis(
     output_root: Path,
     model_family: str,
     component_manifest: Path,
+    dataset_id: str = "original",
+    colour_scales: dict | None = None,
 ) -> dict[str, object]:
     """Stream wide national predictions into daily browser assets."""
 
@@ -391,12 +393,22 @@ def publish_wide_reanalysis(
     if selected != model_family:
         raise ValueError(f"model selection is {selected}, not {model_family}")
     selection_id = str(selection.get("selection_id") or "")
-    component_provenance = _component_contract(
-        component_manifest,
-        selection_id=selection_id,
-    )
+    if dataset_id == "mixture-default":
+        from .mixture_models import SELECTION_ID as MIXTURE_SELECTION_ID
+        from .mixture_models import public_provenance
+
+        if selection_id != MIXTURE_SELECTION_ID or colour_scales is None:
+            raise ValueError(
+                "mixture publication requires its own selection and original comparison scales"
+            )
+        component_provenance = public_provenance(component_manifest)
+    elif dataset_id == "original":
+        component_provenance = _component_contract(component_manifest, selection_id=selection_id)
+    else:
+        raise ValueError("unknown model dataset")
+    product = "gam-era5-mixture" if dataset_id == "mixture-default" else "gam-era5"
     run_id = utc_now().replace(":", "").replace("-", "")
-    archive_relative = Path("archive") / "reanalysis" / "gam-era5" / run_id
+    archive_relative = Path("archive") / "reanalysis" / product / run_id
     archive_dir = output_root / archive_relative
     output_root.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(prefix=".reanalysis.", dir=output_root))
@@ -497,7 +509,16 @@ def publish_wide_reanalysis(
         **_model_contract(selection),
     }
     latest["component_provenance"] = component_provenance
-    write_json(output_root / "latest" / "gam-era5.json", latest)
+    if dataset_id == "mixture-default":
+        latest.update(
+            dataset_id=dataset_id,
+            research_preview=True,
+            release_status="research-preview",
+            colour_scales=colour_scales,
+            limitations=selection.get("limitations", []),
+            evidence_window=[QUALIFIED_FIRST_DAY.isoformat(), QUALIFIED_LAST_DAY.isoformat()],
+        )
+    write_json(output_root / "latest" / f"{product}.json", latest)
     return latest
 
 

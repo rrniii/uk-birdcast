@@ -15,9 +15,18 @@ def _references():
 def _accumulate(reference, timestamp, rows):
     daily = {}
     add_profile_to_daily(
-        daily, reference["radar"], "sp", timestamp,
-        float(reference["radar_latitude"]), float(reference["radar_longitude"]),
-        timestamp.strftime("%Y%m%d"), rows, "dens", 200, 4000, False,
+        daily,
+        reference["radar"],
+        "sp",
+        timestamp,
+        float(reference["radar_latitude"]),
+        float(reference["radar_longitude"]),
+        timestamp.strftime("%Y%m%d"),
+        rows,
+        "dens",
+        200,
+        4000,
+        False,
     )
     return daily
 
@@ -29,8 +38,14 @@ def test_historical_standard_profiles_preserve_daylight_diagnostic(reference):
     first = datetime.fromisoformat(reference["date"])
     for step in range(48):
         timestamp = first + timedelta(minutes=30 * step)
-        old = {"height": 200, "dens": 10, "eta": 20, "ff": 5,
-               "gap": False, "day": sunrise < timestamp < sunset}
+        old = {
+            "height": 200,
+            "dens": 10,
+            "eta": 20,
+            "ff": 5,
+            "gap": False,
+            "day": sunrise < timestamp < sunset,
+        }
         new = {key: value for key, value in old.items() if key != "day"}
         new["dbz_all"] = -20
         assert _accumulate(reference, timestamp, [new]) == _accumulate(reference, timestamp, [old])
