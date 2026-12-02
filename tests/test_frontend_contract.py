@@ -58,9 +58,9 @@ def test_empty_and_dynamic_frontend_states_are_exposed_accessibly() -> None:
     styles = static_text("styles.css")
 
     unavailable = app[
-        app.index("if (!state.historical && !state.model && !state.europe)") : app.index(
-            "if (!state.historical) state.view"
-        )
+        app.index(
+            "if (!Object.values(state.datasets).some(item => item.historical || item.model) && !state.europe)"
+        ) : app.index('if (!state.historical && state.dataset === "original") state.view')
     ]
     assert "configureControls()" not in unavailable
     assert "setDataControlsDisabled(true)" in unavailable
@@ -104,7 +104,8 @@ def test_crow_detail_uses_safe_dynamic_text_and_cancels_superseded_fetches() -> 
     assert 'button.setAttribute("aria-pressed", String(active))' in crow
     assert "queueMicrotask" in crow
     assert "new AbortController()" in crow
-    assert "fetch(urlFor(template, radar" in crow
+    assert "urlFor(template, radar" in crow
+    assert "fetch(url, {signal})" in crow
     assert "{signal}" in crow
     assert 'if (error.name === "AbortError") return' in crow
     assert "const hasProfiles = Boolean(this.data && this.data.profiles.length)" in crow

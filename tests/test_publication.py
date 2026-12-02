@@ -459,3 +459,75 @@ def test_plan_validation_rejects_an_injected_local_file(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="unreferenced object"):
         validate_publication_plan(plan_path)
+
+
+def test_mixture_publication_includes_only_verified_detail_assets(tmp_path):
+    from birdcast_uk.mixture_archive import sha256, write
+    from birdcast_uk.mixture_publication import stage_details
+
+    root = _write_release(tmp_path)
+    original = json.loads((root / "latest/historical.json").read_text())
+    text = json.dumps(original).replace("archive/historical/", "archive/historical-mixture/")
+    manifest = json.loads(text)
+    manifest["dataset_id"] = "mixture-default"
+    prefix = Path("archive/historical-mixture/release-a")
+    import shutil
+
+    shutil.copytree(root / "archive/historical/release-a", root / prefix)
+    source = tmp_path / "private-detail.json"
+    write(source, {"dataset_id": "mixture-default", "rows": []})
+    receipts = tmp_path / "private-receipts.json"
+    write(
+        receipts,
+        [
+            {
+                "radar": "test",
+                "date": "20260815",
+                "pulse": "lp",
+                "detail": str(source),
+                "detail_sha256": sha256(source),
+            }
+        ],
+    )
+    manifest["assets"]["detail_indexes"] = stage_details(receipts, root / prefix, prefix)
+    manifest["detail_url_template"] = (
+        str(prefix) + "/details/{radar}/{yyyy}/{yyyymmdd}_{pulse}.json"
+    )
+    write(root / prefix / "manifest.json", manifest)
+    write(root / "latest/historical-mixture.json", manifest)
+    plan = build_publication_plan(root, tmp_path / "plan.json", products=("historical-mixture",))
+    keys = [row["key"] for row in plan["objects"]]
+    assert any(key.endswith("/details/test/2026/20260815_lp.json") for key in keys)
+    assert not any(key.endswith("/latest/historical.json") for key in keys)
+    assert not any("private-detail" in key for key in keys)
+    (root / prefix / "details/test/2026/20260815_lp.json").write_text("{}")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        validate_release(root, required_products=("historical-mixture",))
+
+
+def test_mixture_model_cannot_replace_original_authority(tmp_path):
+    from birdcast_uk.mixture_models import FIRST_DAY, LAST_DAY, SELECTION_ID
+    from birdcast_uk.mixture_publication import validate_model
+
+    root = _write_selected_model_release(tmp_path)
+    model = json.loads((root / "latest/gam-era5.json").read_text())
+    model = json.loads(
+        json.dumps(model).replace(
+            "archive/reanalysis/gam-era5/", "archive/reanalysis/gam-era5-mixture/"
+        )
+    )
+    model.update(
+        dataset_id="mixture-default",
+        selection_id=SELECTION_ID,
+        research_preview=True,
+        release_status="research-preview",
+        evidence_window=[FIRST_DAY, LAST_DAY],
+    )
+    validate_model(model)
+    with pytest.raises(ValueError, match="not the selected model"):
+        publication._validate_selected_model_manifest(model)
+    with pytest.raises(ValueError, match="identity"):
+        validate_model({**model, "research_preview": False})
+    del model["assets"]["sp"][LAST_DAY]
+    with pytest.raises(ValueError, match="dates"):
+        validate_model(model)

@@ -134,13 +134,21 @@ def stage_extension(
     output_root: Path,
     coordinates: set[tuple[float, float]],
     provenance: dict,
+    product: str = "gam-era5",
 ) -> dict:
     """Preserve the evidence archive and append exactly one independently checked day."""
 
-    _validate_selected_model_manifest(previous)
+    if product == "gam-era5-mixture":
+        from .mixture_publication import validate_model
+
+        validate_model(previous)
+    elif product == "gam-era5":
+        _validate_selected_model_manifest(previous)
+    else:
+        raise ValueError("invalid model product")
     if day != date.fromisoformat(previous["latest_time_utc"][:10]) + timedelta(days=1):
         raise ValueError("model extension must append the next unpublished day")
-    relative = Path("archive/reanalysis/gam-era5/updates") / uuid4().hex
+    relative = Path("archive/reanalysis") / product / "updates" / uuid4().hex
     archive = output_root / relative
     archive.mkdir(parents=True, exist_ok=False)
     current = copy.deepcopy(previous)
@@ -195,7 +203,7 @@ def stage_extension(
             },
         },
     )
-    write_json(output_root / "latest/gam-era5.json", current)
+    write_json(output_root / "latest" / f"{product}.json", current)
     return current
 
 

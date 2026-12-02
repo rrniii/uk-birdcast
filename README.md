@@ -94,6 +94,12 @@ The production entry point is
 [`deploy/slurm/submit-selected-reanalysis.sh`](deploy/slurm/submit-selected-reanalysis.sh).
 The detailed release and rollback procedure is in [DEPLOYMENT.md](DEPLOYMENT.md).
 
+Canonical daily VPTS CSV and legacy CSV compatibility, including solar metadata
+and the limits of the historical import repair, are documented in
+[standard VPTS consumption](docs/standard-vpts.md). The
+[4 November 2026 consumer deployment record](docs/vpts-deployment-20261104.md)
+records the activated release and rollback evidence.
+
 ## Why forecasting is unavailable
 
 Radar observations arrive with variable latency. The retained forecast code

@@ -34,7 +34,9 @@ MODEL_TARGETS = {
     "bird_u_ms",
     "bird_v_ms",
 }
-PUBLICATION_PRODUCTS = frozenset({"historical", "gam-era5"})
+PUBLICATION_PRODUCTS = frozenset(
+    {"historical", "gam-era5", "historical-mixture", "gam-era5-mixture"}
+)
 
 
 @dataclass(frozen=True)
@@ -121,12 +123,20 @@ def validate_release(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("data_available") is not True:
             raise ValueError(f"required product {product} is not data-bearing")
-        if product == "historical":
-            _validate_historical_manifest(source_dir, manifest)
+        if product in {"historical", "historical-mixture"}:
+            _validate_historical_manifest(source_dir, manifest, product=product)
         elif product == "gam-era5":
             _validate_selected_model_manifest(manifest)
+        elif product == "gam-era5-mixture":
+            from .mixture_publication import validate_model
+
+            validate_model(manifest)
         missing = []
         asset_paths = list(_manifest_asset_paths(manifest))
+        if product == "historical-mixture":
+            from .mixture_publication import validate_details
+
+            asset_paths.extend(validate_details(source_dir, manifest))
         for asset in asset_paths:
             if asset.startswith(("http://", "https://")):
                 raise ValueError(f"public product {product} may not reference an external asset")
@@ -187,7 +197,12 @@ def _product_paths(source_dir: Path, products: tuple[str, ...]) -> list[Path]:
         manifest_path = _resolve_public_asset(root, f"latest/{product}.json")
         selected.add(manifest_path)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for asset in _manifest_asset_paths(manifest):
+        asset_paths = list(_manifest_asset_paths(manifest))
+        if product == "historical-mixture":
+            from .mixture_publication import validate_details
+
+            asset_paths.extend(validate_details(root, manifest))
+        for asset in asset_paths:
             if asset.startswith(("http://", "https://")):
                 continue
             selected.add(_resolve_public_asset(root, asset))
@@ -210,7 +225,9 @@ def _validate_forecast_tombstone(source_dir: Path) -> None:
         raise ValueError("forecast tombstone must explicitly disable an empty forecast")
 
 
-def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object]) -> None:
+def _validate_historical_manifest(
+    source_dir: Path, manifest: dict[str, object], *, product: str = "historical"
+) -> None:
     """Validate the immutable catch-up release before its latest pointer moves."""
 
     if manifest.get("schema_version") != "live-uk-bird-maps-historical-1.2":
@@ -276,6 +293,10 @@ def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object])
         "plots",
         "release_manifest",
     }
+    if product == "historical-mixture":
+        expected_asset_keys.add("detail_indexes")
+        if manifest.get("dataset_id") != "mixture-default":
+            raise ValueError("mixture product has wrong dataset identity")
     if set(assets) != expected_asset_keys:
         raise ValueError("historical product contains unexpected asset keys")
     if manifest.get("comparison") is not None or manifest.get("validation_url") is not None:
@@ -283,7 +304,7 @@ def _validate_historical_manifest(source_dir: Path, manifest: dict[str, object])
     daily = assets.get("daily_by_year")
     if not isinstance(daily, dict) or set(daily) != {str(year) for year in expected_years}:
         raise ValueError("historical daily assets do not match its year coverage")
-    release_prefix = f"archive/historical/{release_id}/"
+    release_prefix = f"archive/{product}/{release_id}/"
     asset_paths = list(_asset_paths(assets))
     if not asset_paths or any(not path.startswith(release_prefix) for path in asset_paths):
         raise ValueError("historical assets must stay inside the immutable release")
@@ -405,7 +426,7 @@ def _is_update_asset(value: object, suffix: str) -> bool:
     )
 
 
-def _model_extension_paths(source_dir: Path) -> list[Path]:
+def _model_extension_paths(source_dir: Path, product: str = "gam-era5") -> list[Path]:
     """Validate one append-only day against a private snapshot of public latest.
 
     Old assets are deliberately not re-uploaded. The caller must compare this
@@ -415,9 +436,16 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
     """
 
     previous = json.loads(_resolve_public_asset(source_dir, "previous-model.json").read_text())
-    current = json.loads(_resolve_public_asset(source_dir, "latest/gam-era5.json").read_text())
+    if product not in {"gam-era5", "gam-era5-mixture"}:
+        raise ValueError("invalid model product")
+    current = json.loads(_resolve_public_asset(source_dir, f"latest/{product}.json").read_text())
     for manifest in (previous, current):
-        _validate_selected_model_manifest(manifest)
+        if product == "gam-era5-mixture":
+            from .mixture_publication import validate_model
+
+            validate_model(manifest)
+        else:
+            _validate_selected_model_manifest(manifest)
         if manifest.get("data_available") is not True:
             raise ValueError("model extension requires data-bearing manifests")
     mutable = {"assets", "latest_time_utc", "generated_at_utc", "rolling_update"}
@@ -428,7 +456,7 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
     day = date.fromisoformat(previous["latest_time_utc"][:10]) + timedelta(days=1)
     if current["latest_time_utc"] != f"{day.isoformat()}T23:00:00Z":
         raise ValueError("model extension must append exactly the next complete day")
-    paths = ["latest/gam-era5.json", current["rolling_update"]["source"]]
+    paths = [f"latest/{product}.json", current["rolling_update"]["source"]]
     for pulse in ("lp", "sp"):
         daily = current["assets"][pulse]
         if {k: v for k, v in daily.items() if k != day.isoformat()} != previous["assets"][pulse]:
@@ -443,7 +471,11 @@ def _model_extension_paths(source_dir: Path) -> list[Path]:
 
 
 def build_model_extension_plan(
-    source_dir: Path, output: Path, *, object_prefix: str = OBJECT_PREFIX
+    source_dir: Path,
+    output: Path,
+    *,
+    object_prefix: str = OBJECT_PREFIX,
+    product: str = "gam-era5",
 ) -> dict:
     """Plan only the two new pulse assets, their provenance and the latest pointer."""
 
@@ -457,11 +489,11 @@ def build_model_extension_plan(
             sha256=_sha256(path),
             content_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
         ).to_dict()
-        for path in _model_extension_paths(root)
+        for path in _model_extension_paths(root, product)
     ]
     payload = {
         "generated_at_utc": utc_now(),
-        "products": ["gam-era5"],
+        "products": [product],
         "mode": "model_extension",
         "object_prefix": prefix,
         "source_dir": str(root),
@@ -682,11 +714,11 @@ def validate_publication_plan(plan_path: Path) -> dict[str, object]:
         raise ValueError("publication plan products must be unique")
     prefix = _normalise_object_prefix(str(payload.get("object_prefix") or ""))
     if payload.get("mode") == "model_extension":
-        if products != ["gam-era5"]:
-            raise ValueError("model extension may publish only gam-era5")
+        if len(products) != 1 or products[0] not in {"gam-era5", "gam-era5-mixture"}:
+            raise ValueError("model extension requires one model product")
         if _sha256(source_dir / "previous-model.json") != payload.get("base_manifest_sha256"):
             raise ValueError("model extension base snapshot changed")
-        paths = _model_extension_paths(source_dir)
+        paths = _model_extension_paths(source_dir, products[0])
     else:
         if payload.get("mode") is not None:
             raise ValueError("unknown publication plan mode")

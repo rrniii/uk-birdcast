@@ -17,6 +17,10 @@ for (pkg in c("mgcv", "jsonlite")) {
 library(mgcv)
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 spec <- jsonlite::fromJSON(spec_path, simplifyVector = TRUE)
+if (!is.null(spec$mixture_contract)) {
+  actual <- strsplit(system2("sha256sum", shQuote(spec$training_csv), stdout=TRUE)[[1]], "[[:space:]]+")[[1]][[1]]
+  if (!identical(actual, spec$mixture_contract$training_sha256)) stop("mixture training checksum mismatch")
+}
 data <- utils::read.csv(spec$training_csv, check.names = FALSE)
 data$radar <- factor(data$radar)
 # The CSV uses ISO-8601 UTC timestamps. Supplying the format is essential:
@@ -221,7 +225,7 @@ blocked_time_split <- function(data) {
   times <- sort(unique(as.character(data$time_utc)))
   if (length(times) < 10) return(NULL)
   cut_index <- max(1, floor(length(times) * .8))
-  cutoff <- times[[cut_index]]
+  cutoff <- if (!is.null(spec$validation$cutoff_time_utc)) spec$validation$cutoff_time_utc else times[[cut_index]]
   train <- data[as.character(data$time_utc) <= cutoff, , drop = FALSE]
   test <- data[as.character(data$time_utc) > cutoff, , drop = FALSE]
   if (nrow(train) < 30 || !nrow(test)) return(NULL)
@@ -279,6 +283,7 @@ for (pulse in spec$pulses) {
     weights <- if (is_intensity) intensity_weight(subset) else vector_weight(subset)
     formula <- fit_formula(target, setdiff(smooth_features, excluded_predictors))
     held_out <- list()
+    prediction_records <- list()
     for (held_radar in unique(subset$radar)) {
       train <- subset[subset$radar != held_radar, , drop = FALSE]
       test <- subset[subset$radar == held_radar, , drop = FALSE]
@@ -288,6 +293,7 @@ for (pulse in spec$pulses) {
         method = "fREML", discrete = use_discrete, nthreads = threads,
         knots = temporal_knots, family = fit_family(is_intensity)
       )
+      if (!is.null(spec$mixture_contract) && (isFALSE(model$converged) || any(!is.finite(coef(model))))) stop("non-converged mixture radar fold")
       # The radar random effect is excluded for spatial transfer. Give mgcv a
       # level present in the fitted data so it does not warn about the
       # intentionally held-out factor level.
@@ -298,6 +304,13 @@ for (pulse in spec$pulses) {
       )
       predicted <- predict_response(model, prediction_test, is_intensity) + wind_component(prediction_test, target, vector_wind_offset)
       held_out[[length(held_out) + 1]] <- data.frame(observed = test[[target]], predicted = predicted)
+      if (isTRUE(spec$validation$write_prediction_rows)) {
+        if (any(!is.finite(predicted))) stop("non-finite held-out predictions")
+        prediction_records[[length(prediction_records)+1]] <- data.frame(
+          radar=as.character(test$radar), pulse=pulse, time_utc=test$time_utc,
+          target=target, validation="leave_one_radar_out", observed=test[[target]],
+          predicted=predicted, correction_fraction=test$mixture_correction_fraction)
+      }
       fold_row_id <- fold_row_id + 1
       fold_metric_rows[[fold_row_id]] <- c(
         list(
@@ -320,8 +333,16 @@ for (pulse in spec$pulses) {
         method = "fREML", discrete = use_discrete, nthreads = threads,
         knots = temporal_knots, family = fit_family(is_intensity)
       )
+      if (!is.null(spec$mixture_contract) && (isFALSE(time_model$converged) || any(!is.finite(coef(time_model))))) stop("non-converged mixture temporal fold")
       time_predicted <- predict_response(time_model, blocked$test, is_intensity) + wind_component(blocked$test, target, vector_wind_offset)
       time_metrics <- score(blocked$test[[target]], time_predicted)
+      if (isTRUE(spec$validation$write_prediction_rows)) {
+        if (any(!is.finite(time_predicted))) stop("non-finite blocked-time predictions")
+        prediction_records[[length(prediction_records)+1]] <- data.frame(
+          radar=as.character(blocked$test$radar), pulse=pulse, time_utc=blocked$test$time_utc,
+          target=target, validation="blocked_time", observed=blocked$test[[target]],
+          predicted=time_predicted, correction_fraction=blocked$test$mixture_correction_fraction)
+      }
       row_id <- row_id + 1
       metric_rows[[row_id]] <- c(
         list(pulse = pulse, target = target, validation = "blocked_time", row_count = nrow(blocked$test), cutoff_time_utc = blocked$cutoff),
@@ -333,6 +354,12 @@ for (pulse in spec$pulses) {
       method = "fREML", discrete = use_discrete, nthreads = threads,
       knots = temporal_knots, family = fit_family(is_intensity)
     )
+    if (!is.null(spec$mixture_contract)) {
+      if (isFALSE(final_model$converged) || any(!is.finite(coef(final_model)))) stop("mixture model did not converge to finite coefficients")
+      if (!length(prediction_records)) stop("missing mixture validation records")
+      utils::write.csv(do.call(rbind, prediction_records),
+        file.path(output_dir, sprintf("validation_%s_%s.csv", pulse, target)), row.names=FALSE)
+    }
     saveRDS(final_model, file.path(output_dir, sprintf("gamm_%s_%s.rds", pulse, target)))
     if (!is.null(prediction_grid)) {
       # mgcv still requires every formula variable in newdata even when the
