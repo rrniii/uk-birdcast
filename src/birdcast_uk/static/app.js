@@ -1181,6 +1181,9 @@ function syncCrowRadarDetail() {
   }
   section.hidden = false;
   document.getElementById("crowDetailHeading").textContent = `${state.selectedRadar.label} ${state.dataset === "mixture-default" ? "mixture-cleaned" : "original"} radar profiles`;
+  document.getElementById("crowDetailDescription").textContent = state.dataset === "mixture-default"
+    ? "Mixture-cleaned 10-minute profiles, with the same CROW metric definitions."
+    : "Raw 10-minute VPTS profiles, calculated in the browser with the CROW metric definitions.";
   setCrowAttribute(detail, "radar", state.selectedRadar.slug);
   setCrowAttribute(detail, "radar-label", state.selectedRadar.label);
   setCrowAttribute(detail, "date", state.date);

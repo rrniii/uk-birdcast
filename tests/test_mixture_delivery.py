@@ -105,3 +105,99 @@ def test_later_period_scores_preserve_negative_skill_and_missing_strata():
     assert result["r_squared"] < 0
     assert result["bias"] == 4
     assert score([0, 0], [0, 0])["r_squared"] is None
+
+
+def test_later_period_comparison_uses_identical_keys_and_separate_targets(tmp_path):
+    import csv
+
+    from birdcast_uk.mixture_archive import sha256
+    from birdcast_uk.mixture_evaluation import report
+    from birdcast_uk.mixture_models import TARGETS
+
+    sites = [
+        {"radar": radar, "time_utc": "2026-07-14T00:00:00Z", "latitude": 52, "longitude": -1}
+        for radar in ("one", "two", "unpaired")
+    ]
+    with (tmp_path / "sites.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(sites[0]))
+        writer.writeheader()
+        writer.writerows(sites)
+    tables = {
+        name: [
+            {
+                **site,
+                "pulse": "sp",
+                "correction_fraction": 1 if site["radar"] == "one" else 0,
+                **dict.fromkeys(TARGETS, value),
+            }
+            for site in sites[:count]
+        ]
+        for name, value, count in (("original", 10, 3), ("mixture", 5, 2))
+    }
+    write(tmp_path / "observations.json", tables)
+    write(
+        tmp_path / "prepared.json",
+        {
+            "sites_sha256": sha256(tmp_path / "sites.csv"),
+            "observations_sha256": sha256(tmp_path / "observations.json"),
+            "period": ["2026-07-14", "2026-07-14"],
+        },
+    )
+    write(tmp_path / "authorities.json", {})
+    for dataset, estimate in (("original", 10), ("mixture", 5)):
+        (tmp_path / dataset).mkdir()
+        for pulse in ("lp", "sp"):
+            with (tmp_path / dataset / f"predictions_wide_{pulse}.csv").open(
+                "w", newline=""
+            ) as stream:
+                rows = [{**site, **dict.fromkeys(TARGETS, estimate)} for site in sites]
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+    result = report(tmp_path)
+    assert result["paired_radar_hours"] == 2
+    values = [
+        row
+        for row in result["metrics"]
+        if row["pulse"] == "sp" and row["target"] == TARGETS[0] and row["coverage_group"] == "all"
+    ]
+    assert all(row["n"] == 2 for row in values)
+    assert all(
+        row["rmse"] == (0 if row["target_dataset"] == row["model_dataset"] else 5) for row in values
+    )
+    assert {
+        row["n"]
+        for row in result["metrics"]
+        if row["pulse"] == "sp" and row["coverage_group"] == "retained_uncorrected"
+    } == {1}
+
+
+def test_rolling_model_reuses_only_the_published_grid_hash(tmp_path, monkeypatch):
+    from birdcast_uk import mixture_model_cycle as cycle
+    from birdcast_uk.mixture_archive import sha256
+
+    grid = tmp_path / "runs/20260714-valid/grid.csv"
+    grid.parent.mkdir(parents=True)
+    grid.write_text("verified weather")
+    original = {
+        "assets": {
+            "sp": {"2026-07-14": "archive/reanalysis/gam-era5/updates/one/daily/sp/20260714.json"}
+        }
+    }
+    monkeypatch.setattr(cycle, "fetch_public", lambda _: {"grid_sha256": sha256(grid)})
+    checks = []
+    monkeypatch.setattr(cycle, "validate_grid_day", lambda *args: checks.append(args))
+    assert (
+        cycle.find_verified_grid(
+            tmp_path, original, date(2026, 7, 14), "https://example.test", POINTS
+        )
+        == grid
+    )
+    assert len(checks) == 1
+    monkeypatch.setattr(cycle, "fetch_public", lambda _: {"grid_sha256": "0" * 64})
+    assert (
+        cycle.find_verified_grid(
+            tmp_path, original, date(2026, 7, 14), "https://example.test", POINTS
+        )
+        is None
+    )
