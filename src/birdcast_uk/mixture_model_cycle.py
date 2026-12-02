@@ -106,6 +106,7 @@ def run(args: argparse.Namespace) -> dict:
             publication_plan=str(plan),
         )
         write(args.state_root / "status.json", status)
+    status["caught_up"] = status["published_through"] >= target.isoformat()
     write(args.state_root / "status.json", status)
     return status
 

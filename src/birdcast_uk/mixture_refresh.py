@@ -39,6 +39,8 @@ def changed_files(wind_manifest: Path, previous: dict) -> list[dict]:
     """Hash only the radar/date scope independently verified by the wind job."""
     wind = json.loads(wind_manifest.read_text())
     vpts = Path(wind["vpts_root"])
+    if vpts.name == "current_ci_le4_range5_35km":
+        vpts = vpts / "single-site"
     variant = vpts.parent.name
     if variant != "current_ci_le4_range5_35km" or vpts.name != "single-site":
         raise ValueError("recurring mixture requires the separate 5-35 km baseline")

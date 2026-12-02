@@ -37,6 +37,10 @@ def test_refresh_selects_only_changed_verified_wind_inputs(tmp_path):
     changed = changed_files(manifest, {})
     assert len(changed) == 1
     assert changed[0]["wind"] == str(breeze)
+    live_shape = json.loads(manifest.read_text())
+    live_shape["vpts_root"] = str(vpts.parent)
+    write(manifest, live_shape)
+    assert changed_files(manifest, {}) == changed
     from pathlib import Path
 
     output = Path(changed[0]["output"])

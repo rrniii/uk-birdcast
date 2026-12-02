@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shlex
 import subprocess
 from datetime import datetime, timezone
@@ -39,7 +40,12 @@ with args.state.with_name("submission.lock").open("a") as lock:
     if any(name.startswith("mixture_daily_") for name in active):
         print(json.dumps({"state": "already_running"}))
         raise SystemExit(0)
-    candidates = sorted(args.wind_root.glob("logs/*/jobs.json"))
+    candidates = sorted(
+        path
+        for path in args.wind_root.glob("logs/*/jobs.json")
+        if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", path.parent.name)
+        and path.with_name("manifest.json").is_file()
+    )
     if not candidates:
         raise SystemExit("No recorded ERA5 wind job chain")
     wind_jobs = candidates[-1]
