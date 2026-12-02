@@ -86,6 +86,14 @@ def _daily_record(row: dict[str, str]) -> dict[str, object]:
         "mean_vid": _number(row.get("mean_vid_birds_per_km2_per_profile")),
         "height_m": _number(row.get("mean_weighted_height_m")),
         "speed_ms": _number(row.get("mean_ff_ms")),
+        **(
+            {
+                "mixture_" + key: _number(row.get("mixture_" + key), integer=True)
+                for key in ("corrected", "retained_uncorrected", "missing")
+            }
+            if "mixture_corrected" in row
+            else {}
+        ),
     }
 
 

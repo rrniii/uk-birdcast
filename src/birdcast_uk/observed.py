@@ -316,8 +316,11 @@ def _profiles_from_rows(
     altitude_min_m: float,
     altitude_max_m: float,
 ) -> list[dict[str, Any]]:
+    from .mixture import normalize
+
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
+    for source_row in rows:
+        row = normalize(source_row)
         radar = str(row.get("radar") or "")
         timestamp = _timestamp(row)
         if not radar or timestamp is None:

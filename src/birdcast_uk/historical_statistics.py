@@ -149,6 +149,9 @@ def empty_accumulator() -> Dict[str, object]:
         "ff_count": 0,
         "bio_day_profile_count": 0,
         "source_file_count": 0,
+        "mixture_corrected": 0,
+        "mixture_retained_uncorrected": 0,
+        "mixture_missing": 0,
     }
 
 
@@ -218,7 +221,9 @@ def add_profile_to_daily(
     if bio_day is None and canonical_day_row is not None:
         # Preserve the bioRad daylight diagnostic when standard CSV omits day.
         # This does not change the primary day/twilight/night classification.
-        utc_timestamp = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+        utc_timestamp = (
+            timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+        )
         sunrise, sunset = _solar_times(canonical_day_row, utc_timestamp, latitude, longitude)
         bio_day = sunrise < utc_timestamp < sunset
 
@@ -229,6 +234,12 @@ def add_profile_to_daily(
     period = solar_period(timestamp, latitude, longitude)
     key = (radar, year, season, period, local_date, pulse)
     acc = daily.setdefault(key, empty_accumulator())
+    if profile_rows and "mixture_status" in profile_rows[0]:
+        from .mixture import coverage
+
+        counts = coverage(profile_rows, alt_min, alt_max)
+        for status in ("corrected", "retained_uncorrected", "missing"):
+            acc["mixture_" + status] += counts[status]
     acc["profile_count"] = int(acc["profile_count"]) + 1
     if vid_primary > 0:
         acc["profile_count_positive"] = int(acc["profile_count_positive"]) + 1
@@ -264,6 +275,8 @@ def summarize_file(
     daily: Dict[Tuple[str, int, str, str, str, str], Dict[str, object]],
 ) -> Dict[str, object]:
     source_date = FILE_RE.match(path.name).group("date")  # type: ignore[union-attr]
+    from .mixture import normalize
+
     profiles: Dict[str, List[Dict[str, object]]] = defaultdict(list)
     row_count = 0
     with path.open(newline="", encoding="utf-8", errors="replace") as handle:
@@ -274,7 +287,8 @@ def summarize_file(
         missing = required - set(reader.fieldnames)
         if missing:
             raise ValueError("missing columns: {}".format(",".join(sorted(missing))))
-        for row in reader:
+        for source_row in reader:
+            row = normalize(source_row)
             row_count += 1
             dt_raw = row.get("datetime")
             if dt_raw:
@@ -345,6 +359,15 @@ def finalize_daily_rows(
             "source_date_count": len(source_dates),
             "source_dates": ";".join(source_dates[:5]) + (";..." if len(source_dates) > 5 else ""),
         }
+        if any(
+            acc.get("mixture_" + key, 0) for key in ("corrected", "retained_uncorrected", "missing")
+        ):
+            row.update(
+                {
+                    "mixture_" + key: int(acc["mixture_" + key])
+                    for key in ("corrected", "retained_uncorrected", "missing")
+                }
+            )
         rows.append(row)
     return rows
 
