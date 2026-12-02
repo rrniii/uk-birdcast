@@ -107,6 +107,37 @@ def test_later_period_scores_preserve_negative_skill_and_missing_strata():
     assert score([0, 0], [0, 0])["r_squared"] is None
 
 
+def test_public_evaluation_keeps_evidence_without_private_paths():
+    from birdcast_uk.mixture_delivery import public_evaluation
+
+    evidence = {
+        "period": ["2026-07-14", "2026-10-29"],
+        "paired_radar_hours": 12,
+        "metrics": [],
+        "interpretation": "Derived targets",
+        "authorities": {},
+        "inputs": {
+            "input_sha256": "a",
+            "sites_sha256": "b",
+            "observations_sha256": "c",
+            "independent_of_training_dates": True,
+            "joins": {
+                "mixture": {
+                    "row_count": 12,
+                    "observed_source": "/private/observations",
+                    "era5_source_files": ["/private/weather"],
+                }
+            },
+        },
+    }
+    result = public_evaluation(evidence)
+    assert result["inputs"]["joins"]["mixture"] == {"row_count": 12}
+    assert "/private/" not in json.dumps(result)
+    evidence["period"][0] = "2026-07-13"
+    with pytest.raises(ValueError, match="overlaps training"):
+        public_evaluation(evidence)
+
+
 def test_later_period_comparison_uses_identical_keys_and_separate_targets(tmp_path):
     import csv
 

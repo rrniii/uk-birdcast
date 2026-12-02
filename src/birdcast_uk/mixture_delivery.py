@@ -14,7 +14,7 @@ from .config import DEFAULT_PUBLIC_BASE_URL, OBJECT_PREFIX
 from .historical import build_historical_products
 from .mixture import DATASET_ID
 from .mixture_archive import assemble, sha256, write
-from .mixture_models import public_provenance
+from .mixture_models import LAST_DAY, public_provenance
 from .model_cycle import fetch_public, frame_coordinates, validate_grid_day
 from .publication import build_publication_plan
 from .reanalysis import _stream_wide_daily_assets, publish_wide_reanalysis
@@ -158,6 +158,43 @@ def predict_day(plan_path: Path, output: Path, script: Path, index: int) -> dict
     return result
 
 
+def public_evaluation(later: dict) -> dict:
+    if (
+        not LAST_DAY < later["period"][0] <= later["period"][1]
+        or later["inputs"].get("independent_of_training_dates") is not True
+    ):
+        raise ValueError("later-period evaluation overlaps training or has no date authority")
+    result = {
+        key: later[key]
+        for key in ("period", "paired_radar_hours", "metrics", "interpretation", "authorities")
+    }
+    inputs = later["inputs"]
+    result["inputs"] = {
+        key: inputs[key]
+        for key in (
+            "input_sha256",
+            "sites_sha256",
+            "observations_sha256",
+            "independent_of_training_dates",
+        )
+    }
+    fields = {
+        "ok",
+        "row_count",
+        "radar_count",
+        "first_time_utc",
+        "last_time_utc",
+        "unmatched_observed_count",
+        "unmatched_era5_count",
+        "integrity_error_count",
+    }
+    result["inputs"]["joins"] = {
+        name: {key: value for key, value in diagnostics.items() if key in fields}
+        for name, diagnostics in inputs["joins"].items()
+    }
+    return result
+
+
 def models(
     plan_path: Path, predictions: Path, component: Path, output: Path, base: str, evaluation: Path
 ) -> dict:
@@ -197,7 +234,7 @@ def models(
         "selected_model_family": "gamm",
         "limitations": authority["limitations"],
         "temporal_terms": ["day_of_year", "utc_hour"],
-        "later_period": later,
+        "later_period": public_evaluation(later),
     }
     write(output / "validation.json", validation)
     public = output / "public"
