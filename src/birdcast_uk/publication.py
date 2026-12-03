@@ -524,7 +524,7 @@ def sync_command(
                     "put",
                     str(obj["source"]),
                     f"s3://{bucket}/{obj['key']}",
-                    "--acl-public",
+                    "--acl-private",
                     f"--mime-type={obj['content_type']}",
                 ]
             )
@@ -548,7 +548,7 @@ def sync_command(
                 "--content-type",
                 str(obj["content_type"]),
                 "--acl",
-                "public-read",
+                "private",
                 "--only-show-errors",
             ]
         )
