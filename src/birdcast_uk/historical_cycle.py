@@ -26,6 +26,7 @@ from urllib.request import Request, urlopen
 from . import historical_statistics as statistics
 from .freshness import catalog_window
 from .historical import build_historical_products
+from .object_store_access import access_request
 from .publication import build_publication_plan, write_sync_commands
 from .radars import load_radars
 from .static_artifacts import build_static_artifacts, utc_now, write_json
@@ -313,7 +314,7 @@ def verify_public_plan(plan: dict, public_base_url: str) -> None:
         url = f"{public_base_url.rstrip('/')}/{record['key']}"
         request = Request(url, headers={"Cache-Control": "no-cache"})
         digest, size = hashlib.sha256(), 0
-        with urlopen(request, timeout=90) as response:
+        with urlopen(access_request(request), timeout=90) as response:
             for chunk in iter(lambda: response.read(1024 * 1024), b""):
                 size += len(chunk)
                 digest.update(chunk)

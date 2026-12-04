@@ -14,7 +14,8 @@ archive. It reads source archives without modifying or republishing them.
 | Europe absolute GAMM | Withheld | Failed external transfer gates |
 | Europe relative activity | Research product | Radar-local percentile activity and flow direction, not absolute intensity |
 
-The browser is a consumer of immutable public objects. Heavy VPTS processing,
+Public maps and charts use server-rendered responses. Their numerical inputs
+are protected by individual Avocet access keys. Heavy VPTS processing,
 ERA5 retrieval, model execution, validation, and publication run on JASMIN
 batch/GWS. The cloud host has no source-data or model-training role.
 
@@ -26,6 +27,22 @@ availability; a fresh website build is not evidence of fresh data. The selected
 model has a separate daily ERA5/ERA5T extension cycle, preserving the original
 evidence window and frozen model files. See [daily publication and recovery](docs/DAILY_PUBLICATION.md)
 and [observation operations](DEPLOYMENT.md#recurring-historical-observations).
+
+## Protected object access
+
+HTTP readers route protected Avocet object-store requests through the HTTPS
+download service. Set `AVOCET_ACCESS_KEY_FILE` to an owner-only application-key
+file; the default is `~/.config/avocet/birdcast.key`. `AVOCET_ACCESS_KEY` and
+`AVOCET_ACCESS_URL` are also supported. S3 credentials remain on the servers.
+Public VP/VPTS products and catalogues retain their existing request paths.
+Source URLs recorded in manifests are preserved.
+
+The production automated-reader key covers `birdcast-uk/` and
+`ukmo-nimrod/catalog/pvol/` in `uk-wsr-visualizer-public`. It is used by freshness,
+publication verification and radar-catalogue reads. Configure the web services
+with `AVOCET_ACCESS_KEY_FILE=/etc/birdcast-uk/avocet-access.key`. Authentication
+failures remain errors; freshness checks continue to report real source delays
+and publication backlogs.
 
 ## Scientific contract
 

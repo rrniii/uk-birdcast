@@ -16,6 +16,7 @@ from tempfile import NamedTemporaryFile, mkdtemp
 from typing import Iterable
 from urllib.request import urlopen
 
+from .object_store_access import access_request
 from .radars import load_radars
 from .scales import linear_colour_scale, log_colour_scale
 from .static_artifacts import utc_now
@@ -137,7 +138,7 @@ def _coverage_record(row: dict[str, str]) -> dict[str, object]:
 def _load_boundary(source: str | Path) -> dict[str, object]:
     text = str(source)
     if text.startswith(("https://", "http://")):
-        with urlopen(text, timeout=90) as response:
+        with urlopen(access_request(text), timeout=90) as response:
             payload = json.loads(response.read().decode("utf-8"))
     else:
         payload = json.loads(Path(source).read_text(encoding="utf-8"))

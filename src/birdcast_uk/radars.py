@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.request import urlopen
 
+from .object_store_access import access_request
+
 
 @dataclass(frozen=True)
 class BirdcastRadar:
@@ -95,7 +97,7 @@ def _first_defined(*values: object) -> object:
 def load_pvol_catalog(source: str | Path) -> dict[str, object]:
     source_text = str(source)
     if source_text.startswith(("http://", "https://")):
-        with urlopen(source_text, timeout=60) as response:
+        with urlopen(access_request(source_text), timeout=60) as response:
             return json.loads(response.read().decode("utf-8"))
     return json.loads(Path(source).read_text(encoding="utf-8"))
 
