@@ -30,6 +30,7 @@ from .config import (
     VPTS_PULSE_POLICY,
     VPTS_REQUIRED_FIELDS,
 )
+from .object_store_access import access_request
 from .static_artifacts import utc_now, write_json
 
 DATE_RE = re.compile(r"(?P<date>[12][0-9]{7})")
@@ -93,7 +94,7 @@ def validate_manifest(path: Path, output: Path | None = None) -> dict[str, Any]:
 def fetch_json(source: str, *, timeout_seconds: float = 60.0) -> dict[str, Any]:
     parsed = urlparse(source)
     if parsed.scheme in {"http", "https"}:
-        with urlopen(source, timeout=timeout_seconds) as response:
+        with urlopen(access_request(source), timeout=timeout_seconds) as response:
             payload = json.load(response)
     else:
         payload = json.loads(Path(source).read_text(encoding="utf-8"))
@@ -113,7 +114,7 @@ def head_public_object(
     request = Request(url, method="HEAD")
     for attempt in range(retries):
         try:
-            with urlopen(request, timeout=timeout_seconds) as response:
+            with urlopen(access_request(request), timeout=timeout_seconds) as response:
                 headers = response.headers
             break
         except HTTPError as exc:
@@ -558,7 +559,7 @@ def download_public_object(
     for attempt in range(retries):
         try:
             with (
-                urlopen(request, timeout=timeout_seconds) as response,
+                urlopen(access_request(request), timeout=timeout_seconds) as response,
                 temporary.open("wb") as handle,
             ):
                 response_etag = str(response.headers.get("ETag") or "").strip('"')

@@ -26,6 +26,7 @@ from uuid import uuid4
 from . import era5
 from .config import DEFAULT_PUBLIC_BASE_URL, OBJECT_PREFIX
 from .historical_cycle import verify_public_plan
+from .object_store_access import access_request
 from .publication import (
     _validate_selected_model_manifest,
     build_model_extension_plan,
@@ -50,7 +51,9 @@ from .weather_availability import available_weather_through
 def fetch_public(url: str) -> dict:
     """Bypass freshness caches when checking the publication precondition."""
 
-    with urlopen(Request(url, headers={"Cache-Control": "no-cache"}), timeout=90) as response:
+    with urlopen(
+        access_request(Request(url, headers={"Cache-Control": "no-cache"})), timeout=90
+    ) as response:
         return json.load(response)
 
 

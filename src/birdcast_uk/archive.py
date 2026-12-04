@@ -25,6 +25,7 @@ from .config import (
     BIORAD_VPTS_PREFIX,
     DEFAULT_PUBLIC_BASE_URL,
 )
+from .object_store_access import access_request
 from .static_artifacts import utc_now, write_json
 
 FetchText = Callable[[str], str]
@@ -52,7 +53,7 @@ class VptsObject:
 
 
 def fetch_text(url: str, *, timeout_seconds: float = 60.0) -> str:
-    with urlopen(url, timeout=timeout_seconds) as response:
+    with urlopen(access_request(url), timeout=timeout_seconds) as response:
         return response.read().decode("utf-8")
 
 
